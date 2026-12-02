@@ -492,3 +492,55 @@ async def test_database_rejects_concurrent_active_lb_import_for_the_same_user(
         await s.execute(text("UPDATE jobs SET status = 'succeeded' WHERE user_id = :u"), {"u": uid})
         await jobs_service.enqueue_job(s, user_id=uid, job_kind="lb_import", payload={})
         await s.commit()
+
+
+async def test_list_sources_exposes_active_import_job_id(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: SessionFactory,
+    migrated_database_url: str,
+    keypair: Keypair,
+    respx_mock: respx.MockRouter,
+    make_committed_user: MakeUser,
+):
+    user = await make_committed_user("lbjob_active_id_user")
+    uid = user.user.id
+    await save_committed_tmdb_key(audit_session_factory, user_id=uid, keypair=keypair)
+    await login(committed_client, user.login_token)
+
+    initial = (await committed_client.get("/api/sources")).json()
+    assert initial["active_import_job_id"] is None
+
+    # Upload creates a queued lb_import job -> exposed.
+    queued = (await _upload(committed_client, build_fixture_zip())).json()
+    while_queued = (await committed_client.get("/api/sources")).json()
+    assert while_queued["active_import_job_id"] == queued["id"]
+
+    # Claimed (running) -> still exposed.
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(s, worker_id="w1", lease_seconds=60)
+        assert claimed is not None and str(claimed.job.id) == queued["id"]
+        await s.commit()
+    while_running = (await committed_client.get("/api/sources")).json()
+    assert while_running["active_import_job_id"] == queued["id"]
+
+    # Paused -> hidden (null).
+    async with audit_session_factory() as s:
+        assert await jobs_repo.pause_job(
+            s,
+            job_id=UUID(queued["id"]),
+            worker_id="w1",
+            key_type=KeyType.TMDB.value,
+            reason="paused",
+        )
+        await s.commit()
+    while_paused = (await committed_client.get("/api/sources")).json()
+    assert while_paused["active_import_job_id"] is None
+
+    # Resume and run to completion -> hidden (null).
+    async with audit_session_factory() as s:
+        await jobs_repo.resume_user_jobs_for_key(s, user_id=uid, key_type=KeyType.TMDB.value)
+        await s.commit()
+    mock_tmdb_for_zip(respx_mock)
+    assert await _work(audit_session_factory, migrated_database_url, keypair)
+    after_done = (await committed_client.get("/api/sources")).json()
+    assert after_done["active_import_job_id"] is None

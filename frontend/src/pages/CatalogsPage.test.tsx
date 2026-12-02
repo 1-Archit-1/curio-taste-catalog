@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -695,5 +696,251 @@ describe("CatalogsPage", () => {
       await screen.findByRole("button", { name: "Regenerating..." }),
     ).toBeDisabled();
     expect(await screen.findByText("queued")).toBeInTheDocument();
+  });
+
+  it("streams step and terminal status events over EventSource", async () => {
+    class MockEventSource {
+      static instances: MockEventSource[] = [];
+      readonly url: string;
+      closed = false;
+      private listeners = new Map<string, Set<EventListener>>();
+
+      constructor(url: string) {
+        this.url = url;
+        MockEventSource.instances.push(this);
+      }
+
+      addEventListener(type: string, listener: EventListener) {
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(listener);
+      }
+
+      removeEventListener(type: string, listener: EventListener) {
+        this.listeners.get(type)?.delete(listener);
+      }
+
+      close() {
+        this.closed = true;
+      }
+
+      emit(type: string, data: unknown) {
+        const event = new MessageEvent(type, { data: JSON.stringify(data) });
+        for (const listener of this.listeners.get(type) ?? []) {
+          listener(event);
+        }
+      }
+    }
+
+    vi.stubGlobal("EventSource", MockEventSource);
+    const user = userEvent.setup();
+    const jobId = "44444444-4444-4444-4444-444444444444";
+    let candidateRequests = 0;
+    let settingsRequests = 0;
+    let tmdbPausedReason: string | null = null;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      const pathname = new URL(url, "http://localhost").pathname;
+
+      if (pathname === "/api/auth/me" && method === "GET") {
+        return jsonResponse({
+          body: {
+            id: "00000000-0000-0000-0000-000000000001",
+            username: "alice",
+          },
+        });
+      }
+      if (pathname === "/api/slots" && method === "GET") {
+        return jsonResponse({
+          body: {
+            slots: [
+              {
+                slot_id: "curio_movie_1",
+                name: "Curio Movies 1",
+                media_type: "movie",
+                preset_id: PRESET_ID,
+                preset_name: "Noir Picks",
+              },
+            ],
+          },
+        });
+      }
+      if (pathname === "/api/presets" && method === "GET") {
+        return jsonResponse({
+          body: {
+            presets: [
+              {
+                id: PRESET_ID,
+                name: "Noir Picks",
+                media_type: "movie",
+                min_rating: null,
+                criteria: null,
+                created_at: "2026-11-21T12:00:00Z",
+                updated_at: "2026-11-21T12:00:00Z",
+              },
+            ],
+          },
+        });
+      }
+      if (pathname === "/api/settings" && method === "GET") {
+        settingsRequests += 1;
+        return jsonResponse({
+          body: {
+            user_id: "00000000-0000-0000-0000-000000000001",
+            addon_manifest_url: "https://example.com/manifest.json",
+            llm_provider: "gemini",
+            monthly_token_budget: null,
+            supported_llm_providers: ["gemini"],
+            jobs_paused_reason: null,
+            keys: {
+              tmdb: {
+                configured: true,
+                last4: "1234",
+                paused_reason: tmdbPausedReason,
+                updated_at: null,
+              },
+            },
+          },
+        });
+      }
+      if (
+        pathname === `/api/presets/${PRESET_ID}/candidates` &&
+        method === "GET"
+      ) {
+        candidateRequests += 1;
+        return jsonResponse({
+          body: {
+            preset_id: PRESET_ID,
+            candidates:
+              candidateRequests > 1
+                ? [
+                    {
+                      media_type: "movie",
+                      tmdb_id: 603,
+                      imdb_id: "tt0133093",
+                      name: "The Matrix",
+                      year: 1999,
+                      poster: "https://image.tmdb.org/t/p/w500/matrix.jpg",
+                      description: "A hacker learns the truth.",
+                      rating: 8.7,
+                      blurb: null,
+                      position: 1,
+                      watch_status: null,
+                      veto_kind: null,
+                    },
+                  ]
+                : [],
+          },
+        });
+      }
+      if (
+        pathname === `/api/presets/${PRESET_ID}/jobs/latest` &&
+        method === "GET"
+      ) {
+        return jsonResponse({ body: { job: null, run: null, events: [] } });
+      }
+      if (
+        pathname === `/api/presets/${PRESET_ID}/regenerate` &&
+        method === "POST"
+      ) {
+        return jsonResponse({
+          status: 202,
+          body: {
+            id: jobId,
+            preset_id: PRESET_ID,
+            job_kind: "regenerate",
+            trigger: "manual",
+            status: "queued",
+            paused_key_type: null,
+            paused_reason: null,
+            last_error: null,
+            created_at: "2026-11-22T12:00:00Z",
+            finished_at: null,
+          },
+        });
+      }
+      return jsonResponse({ status: 404, body: { detail: "Not found" } });
+    });
+
+    renderCatalogsApp();
+
+    const btn = await screen.findByRole("button", { name: "Regenerate" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    await user.click(btn);
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const sse = MockEventSource.instances[0];
+    expect(sse.url).toBe(`/api/jobs/${jobId}/events`);
+
+    act(() => {
+      sse.emit("step", {
+        id: 1,
+        step: "seeds",
+        message: "Loading top-rated titles",
+        payload: null,
+        created_at: "2026-11-22T12:00:01Z",
+      });
+    });
+    expect(
+      await screen.findByText("Loading top-rated titles"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      sse.emit("status", {
+        id: jobId,
+        preset_id: PRESET_ID,
+        job_kind: "regenerate",
+        trigger: "manual",
+        status: "succeeded",
+        paused_key_type: null,
+        paused_reason: null,
+        last_error: null,
+        created_at: "2026-11-22T12:00:00Z",
+        finished_at: "2026-11-22T12:00:05Z",
+      });
+    });
+
+    expect(sse.closed).toBe(true);
+    expect(await screen.findByText("The Matrix")).toBeInTheDocument();
+    expect(await screen.findByText("succeeded")).toBeInTheDocument();
+
+    // Also verify paused status triggers settings refresh.
+    tmdbPausedReason = "TMDB rejected key (401)";
+    const initialSettingsCount = settingsRequests;
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    const sse2 = MockEventSource.instances[1];
+    act(() => {
+      sse2.emit("status", {
+        id: jobId,
+        preset_id: PRESET_ID,
+        job_kind: "regenerate",
+        trigger: "manual",
+        status: "paused",
+        paused_key_type: "tmdb",
+        paused_reason: tmdbPausedReason,
+        last_error: null,
+        created_at: "2026-11-22T12:00:00Z",
+        finished_at: null,
+      });
+    });
+    await waitFor(() =>
+      expect(settingsRequests).toBeGreaterThan(initialSettingsCount),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "TMDB key paused: TMDB rejected key (401)",
+    );
   });
 });

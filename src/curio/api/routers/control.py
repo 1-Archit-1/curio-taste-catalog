@@ -835,7 +835,13 @@ def _issue_to_out(issue: ImportIssue) -> ImportIssueOut:
 @router.get("/sources")
 async def list_sources(user: CurrentUser, session: DbSession) -> SourceListResponse:
     items = await sources_service.list_user_sources(session, user_id=user.id)
-    return SourceListResponse(sources=[_source_to_out(item) for item in items])
+    active_import = await jobs_service.get_running_job(
+        session, user_id=user.id, job_kind="lb_import"
+    )
+    return SourceListResponse(
+        sources=[_source_to_out(item) for item in items],
+        active_import_job_id=active_import.id if active_import else None,
+    )
 
 
 @router.post("/sources/preview")

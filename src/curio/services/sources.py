@@ -783,7 +783,7 @@ async def run_lb_import_job(
     rate_limiter: RateLimiter,
     job: Job,
     emit_step: EmitStep,
-) -> None:
+) -> tuple[str, str, dict[str, Any] | None]:
     """Handler for `lb_import` jobs: parse the stored ZIP, match it, and replace the sources.
 
     The upload is deleted together with the import's writes. When the job fails for good,
@@ -816,7 +816,7 @@ async def run_lb_import_job(
             emit_step=emit_step,
         )
     await sources_repo.delete_upload(session, user_id=job.user_id, upload_id=upload_id)
-    await emit_step(
+    return (
         "import",
         f"Imported {result.matched_count} titles; {result.issue_count} to review.",
         {
