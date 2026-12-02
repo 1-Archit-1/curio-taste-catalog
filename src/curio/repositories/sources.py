@@ -469,14 +469,22 @@ async def upsert_import_issue(
     if existing is not None:
         if existing.status != "pending":
             return (existing, False)
-        existing.letterboxd_url = letterboxd_url or existing.letterboxd_url
-        existing.rating = rating
-        existing.watched_at = watched_at
-        existing.confidence = confidence
-        existing.candidate_matches = candidate_matches
-        existing.updated_at = datetime.now().astimezone()
-        await session.flush()
-        return (existing, True)
+        stmt = (
+            update(ImportIssue)
+            .where(ImportIssue.user_id == user_id, ImportIssue.id == existing.id)
+            .values(
+                letterboxd_url=letterboxd_url or existing.letterboxd_url,
+                rating=rating,
+                watched_at=watched_at,
+                confidence=confidence,
+                candidate_matches=candidate_matches,
+                updated_at=func.now(),
+            )
+            .returning(ImportIssue)
+            .execution_options(populate_existing=True)
+        )
+        updated = (await session.scalars(stmt)).one()
+        return (updated, True)
 
     issue = ImportIssue(
         user_id=user_id,

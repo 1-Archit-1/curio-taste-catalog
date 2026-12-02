@@ -11,6 +11,10 @@ class SimklConnectResponse(BaseModel):
     authorize_url: str
 
 
+class SimklSyncRequest(BaseModel):
+    full: bool = False
+
+
 class SimklStatusResponse(BaseModel):
     # False when the operator hasn't set up a Simkl app, so connecting is impossible.
     configured: bool

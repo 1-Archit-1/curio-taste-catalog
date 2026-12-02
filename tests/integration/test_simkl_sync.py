@@ -1,8 +1,10 @@
 """The `simkl_sync` job: two-phase incremental sync, token refresh, errors, and history."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs
 from uuid import UUID
 
 import httpx
@@ -12,6 +14,7 @@ from fastapi import FastAPI
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from curio.clients.simkl import SimklAuthError, SimklEntry
 from curio.crypto import KeyDecryptor, Keypair
 from curio.db.models.catalogs import MediaItem, WatchHistory
 from curio.db.models.jobs import Job
@@ -19,8 +22,10 @@ from curio.db.models.keys import KeyDecryptAudit
 from curio.db.models.simkl import SimklConnection
 from curio.db.models.sources import Source, SourceItem
 from curio.repositories import catalogs as catalogs_repo
+from curio.repositories import simkl as simkl_repo
 from curio.repositories import sources as sources_repo
 from curio.services import jobs as jobs_service
+from curio.services import simkl_sync
 from curio.services import sources as sources_service
 from curio.services.users import ProvisionedUser
 from tests.integration.lb_support import login
@@ -166,15 +171,18 @@ async def test_first_sync_pulls_every_type_in_full_and_writes_status_ratings_and
         ("series", 1396): ("watched", 10.0),  # completed -> watched; rating as Simkl sent it
         ("series", 1438): ("dropped", 4.0),
         ("series", 70523): ("watching", None),
+        ("series", 1981): ("watchlist", None),  # plantowatch -> watchlist
         ("movie", 603): ("watched", 9.0),
         ("movie", 680): ("dropped", 5.0),
         ("movie", 238): ("watched", None),
+        ("movie", 438631): ("watchlist", None),  # plantowatch -> watchlist
         ("series", 30991): ("watched", 10.0),  # anime
         ("movie", 129): ("watched", 9.0),  # anime movie
         ("series", 1429): ("watching", 8.0),  # two entries on one TMDB id: watching wins
     }
-    # plantowatch (1981, 438631) and hold (87108) are not history.
-    assert not {1981, 87108, 438631} & {tmdb for _, tmdb in items}
+    # hold (87108) is excluded from source_items; plantowatch (1981, 438631) is excluded from
+    # watch_history.
+    assert ("series", 87108) not in items
 
     history = await env.history()
     assert {k: (h.status, h.rating, h.source) for k, h in history.items()} == {
@@ -188,6 +196,7 @@ async def test_first_sync_pulls_every_type_in_full_and_writes_status_ratings_and
         ("movie", 129): ("watched", 9.0, "simkl"),
         ("series", 1429): ("watching", 8.0, "simkl"),
     }
+    assert not {1981, 87108, 438631} & {tmdb for _, tmdb in history}
     assert all(h.source_id == env.source_id for h in history.values())
 
     # A dropped series shows up as anti-taste.
@@ -201,7 +210,7 @@ async def test_first_sync_pulls_every_type_in_full_and_writes_status_ratings_and
     assert connection.activities_snapshot == load("activities.json")
     assert connection.last_synced_at is not None and connection.last_error is None
     source = await env.source()
-    assert (source.item_count, source.last_error) == (9, None)
+    assert (source.item_count, source.last_error) == (11, None)
     assert source.last_refreshed_at is not None
 
     # Stubs for new titles, no TMDB calls (respx would have failed on any other host).
@@ -211,7 +220,7 @@ async def test_first_sync_pulls_every_type_in_full_and_writes_status_ratings_and
     done = [e for e in status["events"] if e["step"] == "sync"][0]
     # The show and the anime without a TMDB id are skipped and counted.
     assert done["payload"] == {
-        "synced": 9,
+        "synced": 11,
         "removed": 0,
         "skipped_without_tmdb": 2,
         "unchanged": False,
@@ -229,7 +238,7 @@ async def test_a_sync_with_unchanged_activities_fetches_nothing_new(env: Env, si
     done = [e for e in status["events"] if e["step"] == "sync"][0]
     assert done["message"] == "Nothing changed on Simkl."
     assert done["payload"]["unchanged"] is True
-    assert len(await env.items()) == 9
+    assert len(await env.items()) == 11
 
 
 async def test_activities_that_moved_without_a_list_change_only_update_the_snapshot(
@@ -284,11 +293,11 @@ async def test_incremental_sync_uses_date_from_and_only_fetches_the_types_that_m
     assert not any(route.called for route in simkl.ratings.values())
     items = await env.items()
     assert items[("series", 70523)] == ("watched", 9.0)  # one row per title, not watching + watched
-    assert ("series", 1438) not in items  # moved to plantowatch: gone
+    assert items[("series", 1438)] == ("watchlist", None)  # moved to plantowatch -> watchlist
     assert items[("series", 1981)] == ("watching", None)
     assert items[("series", 900001)] == ("watched", 7.0)
     assert items[("series", 1396)] == ("watched", 10.0)  # untouched
-    assert len(items) == 10  # 9, less The Wire, plus Charmed and Naruto
+    assert len(items) == 12  # 11 plus Naruto; The Wire kept as watchlist
     history = await env.history()
     assert ("series", 1438) not in history  # no longer dropped, so no longer anti-taste
     assert history[("series", 70523)].status == "watched"
@@ -320,7 +329,9 @@ async def test_one_moved_type_is_fetched_with_its_own_path_and_activity_name(
     assert simkl.library_calls() == [f"/sync/all-items/{type_path}?{{'date_from': '{STAMP}'}}"]
 
 
-async def test_a_title_moved_to_a_status_that_isnt_history_disappears(env: Env, simkl: SimklMock):
+async def test_a_title_moved_to_plantowatch_becomes_watchlist_and_hold_disappears(
+    env: Env, simkl: SimklMock
+):
     await _run_first_sync(env, simkl)
     simkl.delta_by_type["movies"] = {"movies": [entry("movie", "The Matrix", 603, "plantowatch")]}
     simkl.delta_by_type["shows"] = {"shows": [entry("show", "Dark", 70523, "hold")]}
@@ -334,8 +345,30 @@ async def test_a_title_moved_to_a_status_that_isnt_history_disappears(env: Env, 
     )
     assert (await env.sync())["job"]["status"] == "succeeded"
     items, history = await env.items(), await env.history()
-    for title in (("movie", 603), ("series", 70523)):
-        assert title not in items and title not in history
+    assert items[("movie", 603)] == ("watchlist", None)
+    assert ("movie", 603) not in history
+    assert ("series", 70523) not in items and ("series", 70523) not in history
+
+
+def test_reduce_entries_precedence_ranks_watching_watched_dropped_above_watchlist():
+    entries = [
+        SimklEntry("series", 10, "plantowatch", "Show A", 2020, None, None, None),
+        SimklEntry("series", 10, "dropped", "Show A", 2020, 4.0, None, None),
+        SimklEntry("series", 20, "dropped", "Show B", 2021, 5.0, None, None),
+        SimklEntry("series", 20, "completed", "Show B", 2021, 8.0, None, None),
+        SimklEntry("series", 30, "completed", "Show C", 2022, 9.0, None, None),
+        SimklEntry("series", 30, "watching", "Show C", 2022, None, None, None),
+        SimklEntry("series", 40, "plantowatch", "Show D", 2023, None, None, None),
+        SimklEntry("series", 40, "hold", "Show D", 2023, None, None, None),
+        SimklEntry("series", 50, "hold", "Show E", 2024, None, None, None),
+    ]
+    items, _ = simkl_sync.reduce_entries(entries)
+    assert items[("series", 10)]["item_kind"] == "dropped"
+    assert items[("series", 20)]["item_kind"] == "watched"
+    assert items[("series", 30)]["item_kind"] == "watching"
+    assert items[("series", 30)]["rating"] == 9.0
+    assert items[("series", 40)]["item_kind"] == "watchlist"
+    assert items[("series", 50)] is None
 
 
 async def test_a_rating_change_comes_from_the_ratings_delta_not_the_library(
@@ -400,7 +433,8 @@ async def test_removed_items_are_found_by_diffing_the_id_lists(env: Env, simkl: 
     items, history = await env.items(), await env.history()
     for title in (("series", 70523), ("movie", 129)):
         assert title not in items and title not in history
-    assert len(items) == 7
+    assert len(items) == 9
+    assert len(history) == 7
     done = [e for e in status["events"] if e["step"] == "sync"][0]
     assert done["payload"]["removed"] == 2
 
@@ -409,7 +443,7 @@ async def test_removal_check_keeps_titles_an_anime_id_could_still_cover(env: Env
     await _run_first_sync(env, simkl)
     simkl.set_activities(activities(all_=LATER, movies={"removed_from_list": LATER}))
     assert (await env.sync())["job"]["status"] == "succeeded"
-    assert len(await env.items()) == 9  # nothing was removed on Simkl
+    assert len(await env.items()) == 11  # nothing was removed on Simkl
 
 
 # --- Failure handling -------------------------------------------------------------------------
@@ -794,7 +828,7 @@ async def test_one_users_connection_is_invisible_to_another(
         await other.aclose()
     # Alice's data is intact.
     assert (await env.client.get("/api/simkl/connection")).json()["connected"] is True
-    assert len(await env.items()) == 9
+    assert len(await env.items()) == 11
 
 
 async def test_the_database_allows_one_active_sync_per_user(env: Env, simkl: SimklMock):
@@ -812,3 +846,193 @@ async def test_the_database_allows_one_active_sync_per_user(env: Env, simkl: Sim
         )
         await jobs_service.enqueue_job(s, user_id=env.uid, job_kind="simkl_sync")
         await s.commit()
+
+
+# --- On-demand full resync & concurrency races ------------------------------------------------
+
+
+async def test_sync_route_full_resync_clears_snapshot_and_pulls_in_full(env: Env, simkl: SimklMock):
+    await _run_first_sync(env, simkl)
+    simkl.router.calls.clear()
+
+    # Incremental sync with {"full": false} keeps the snapshot and sees no changes.
+    inc = await env.client.post("/api/simkl/sync", json={"full": False})
+    assert inc.status_code == 202
+    assert (await env.connection()).activities_snapshot is not None
+    assert await run_worker(env.factory, env.database_url, env.keypair)
+    assert [c.request.url.path for c in simkl.router.calls] == ["/sync/activities"]
+
+    simkl.router.calls.clear()
+    full = await env.client.post("/api/simkl/sync", json={"full": True})
+    assert full.status_code == 202
+    assert (await env.connection()).activities_snapshot is None
+
+    # A 409 conflict while a sync is active must NOT clear the snapshot once set.
+    async with env.factory() as s:
+        await simkl_repo.record_sync_success(s, user_id=env.uid, snapshot={"all": STAMP})
+        await s.commit()
+    conflict = await env.client.post("/api/simkl/sync", json={"full": True})
+    assert conflict.status_code == 409
+    assert (await env.connection()).activities_snapshot == {"all": STAMP}
+
+    # Clear again via full=True once idle and verify full pull executes.
+    async with env.factory() as s:
+        await s.execute(
+            text("UPDATE jobs SET status = 'cancelled' WHERE status = 'queued' AND user_id = :u"),
+            {"u": env.uid},
+        )
+        await s.commit()
+    full_again = await env.client.post("/api/simkl/sync", json={"full": True})
+    assert full_again.status_code == 202
+    assert (await env.connection()).activities_snapshot is None
+    assert await run_worker(env.factory, env.database_url, env.keypair)
+    assert simkl.library_calls() == [
+        "/sync/all-items/shows",
+        "/sync/all-items/movies",
+        "/sync/all-items/anime",
+    ]
+    assert (await env.connection()).activities_snapshot == load("activities.json")
+
+
+async def test_reconnecting_while_sync_is_running_does_not_taint_new_grant(
+    env: Env, simkl: SimklMock
+):
+    in_flight = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_activities(_: httpx.Request) -> httpx.Response:
+        in_flight.set()
+        await release.wait()
+        return httpx.Response(401, json={"error": "invalid_token"})
+
+    simkl.activities.mock(side_effect=slow_activities)
+    simkl.token.mock(return_value=httpx.Response(400, json={"error": "invalid_grant"}))
+
+    resp = await env.client.post("/api/simkl/sync")
+    assert resp.status_code == 202
+    old_job_id = UUID(resp.json()["id"])
+
+    worker_task = asyncio.create_task(run_worker(env.factory, env.database_url, env.keypair))
+    async with asyncio.timeout(10):
+        await in_flight.wait()
+
+    # Reconnect in the API while the older sync is running.
+    simkl.token.mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": NEW_ACCESS,
+                "token_type": "Bearer",
+                "expires_in": 604800,
+                "refresh_token": "simkl_rt_NEWGRANTREFRESHTOKEN0000000000000000",
+                "scope": "media:read",
+            },
+        )
+    )
+    connect_resp = await env.client.post("/api/simkl/connect")
+    assert connect_resp.status_code == 200
+    state = parse_qs(connect_resp.json()["authorize_url"].split("?", 1)[1])["state"][0]
+    cb_resp = await env.client.get(
+        f"/api/simkl/callback?state={state}&iss=https%3A%2F%2Fsimkl.com&code=new-code"
+    )
+    assert cb_resp.status_code == 303
+    assert cb_resp.headers["location"] == "/app/sources?simkl=connected"
+
+    # Old job is cancelled immediately and a new sync job is queued for the new grant.
+    async with env.factory() as s:
+        old_job = await s.get(Job, old_job_id)
+        new_conn = await simkl_repo.get_connection(s, user_id=env.uid)
+    assert old_job is not None and old_job.status == "cancelled"
+    assert new_conn is not None
+    new_grant_id = new_conn.grant_id
+
+    # Release the dying worker (its refresh will get invalid_grant and raise SimklAuthError).
+    simkl.token.mock(return_value=httpx.Response(400, json={"error": "invalid_grant"}))
+    release.set()
+    async with asyncio.timeout(10):
+        assert await worker_task
+
+    # Even direct record_job_failure for the old job must not taint the new connection.
+    async with env.factory() as s:
+        assert old_job is not None
+        await simkl_sync.record_job_failure(s, old_job, SimklAuthError("late auth failure"))
+        await s.commit()
+
+    after = await env.connection()
+    assert after.grant_id == new_grant_id
+    assert after.needs_reconnect is False
+    assert after.last_error is None
+    assert (await env.source()).last_error is None
+
+    # Now let the fresh grant's sync run and succeed.
+    simkl.activities.mock(return_value=httpx.Response(200, json=load("activities.json")))
+    while await run_worker(env.factory, env.database_url, env.keypair):
+        pass
+    assert (await env.connection()).last_synced_at is not None
+    assert (await env.connection()).needs_reconnect is False
+
+
+async def test_token_refresh_does_not_hold_row_lock_across_outbound_http(
+    env: Env, simkl: SimklMock
+):
+    async with env.factory() as s:
+        await s.execute(
+            text("UPDATE simkl_connections SET access_expires_at = now() + interval '1 hour'")
+        )
+        await s.commit()
+
+    refresh_started = asyncio.Event()
+    release_refresh = asyncio.Event()
+
+    async def slow_refresh(_: httpx.Request) -> httpx.Response:
+        refresh_started.set()
+        await release_refresh.wait()
+        return httpx.Response(
+            200,
+            json={
+                "access_token": NEW_ACCESS,
+                "token_type": "Bearer",
+                "expires_in": 604800,
+                "refresh_token": REFRESH,
+                "scope": "media:read",
+            },
+        )
+
+    simkl.token.mock(side_effect=slow_refresh)
+    sync_resp = await env.client.post("/api/simkl/sync")
+    assert sync_resp.status_code == 202
+
+    worker_task = asyncio.create_task(run_worker(env.factory, env.database_url, env.keypair))
+    async with asyncio.timeout(10):
+        await refresh_started.wait()
+
+    # While outbound HTTP refresh is in-flight, another session must be able to lock and replace
+    # the connection without blocking on SELECT ... FOR UPDATE.
+    new_refresh = "simkl_rt_RECONNECTEDWHILEHTTPINFLIGHT000000"
+    async with env.factory() as s:
+        await s.execute(text("SET LOCAL lock_timeout = '500ms'"))
+        locked = await simkl_repo.get_connection(s, user_id=env.uid, for_update=True)
+        assert locked is not None
+        replaced = await simkl_repo.upsert_connection(
+            s,
+            user_id=env.uid,
+            source_id=env.source_id,
+            access_token_ciphertext=locked.access_token_ciphertext,
+            refresh_token_ciphertext=b"new-grant-ciphertext",
+            access_expires_at=datetime.now(UTC) + timedelta(days=7),
+            scope="media:read",
+            simkl_account_id=424242,
+            simkl_account_name=new_refresh,
+        )
+        await s.commit()
+        new_grant_id = replaced.grant_id
+
+    release_refresh.set()
+    async with asyncio.timeout(10):
+        assert await worker_task
+
+    # Conditional token update saw the grant_id changed and did not clobber the new grant.
+    conn = await env.connection()
+    assert conn.grant_id == new_grant_id
+    assert bytes(conn.refresh_token_ciphertext) == b"new-grant-ciphertext"
+    assert conn.simkl_account_name == new_refresh

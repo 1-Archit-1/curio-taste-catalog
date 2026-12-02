@@ -94,7 +94,8 @@ def test_simkl_redirect_uri_must_be_a_plain_absolute_http_url(uri):
 def test_simkl_client_secret_is_not_in_repr():
     settings = _simkl_settings(simkl_client_secret="very-secret-value")
     assert "very-secret-value" not in repr(settings)
-    
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [

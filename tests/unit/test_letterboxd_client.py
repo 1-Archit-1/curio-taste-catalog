@@ -128,6 +128,64 @@ def test_parse_export_zip_extracts_profile_and_lists(prefix: str):
     assert lst.rows[0].title == "The Matrix"
 
 
+@pytest.mark.parametrize("prefix", ["", "letterboxd-alice-2026/"])
+def test_parse_export_zip_ignores_deleted_orphaned_macosx_and_nested_dirs(prefix: str):
+    deleted_csv = "Date,Name,Year,Letterboxd URI\n2026-01-01,Deleted Film,2020,https://boxd.it/d\n"
+    orphaned_csv = (
+        "Date,Name,Year,Letterboxd URI,Rating\n2026-01-01,Orphaned Film,2021,https://boxd.it/o,4\n"
+    )
+    nested_list_csv = "Position,Name,Year,URL\n1,Nested Film,2022,https://boxd.it/n\n"
+    active_list_csv = (
+        "Date,Name,URL,Description\n"
+        "2026-01-01,Active List,https://letterboxd.com/alice/list/active/,\n\n"
+        "Position,Name,Year,URL\n"
+        "1,The Matrix,1999,https://boxd.it/m\n"
+    )
+    files = {
+        f"{prefix}watched.csv": _WATCHED_CSV,
+        f"{prefix}lists/active.csv": active_list_csv.encode(),
+        f"{prefix}deleted/diary.csv": deleted_csv.encode(),
+        f"{prefix}deleted/ratings.csv": orphaned_csv.encode(),
+        f"{prefix}deleted/lists/old-list.csv": nested_list_csv.encode(),
+        f"{prefix}orphaned/ratings.csv": orphaned_csv.encode(),
+        f"{prefix}lists/nested/sub.csv": nested_list_csv.encode(),
+        "__MACOSX/._watched.csv": b"appledouble",
+        f"__MACOSX/{prefix}._ratings.csv": b"appledouble",
+    }
+    archive = parse_export_zip(_zip_of(files))
+
+    assert [(r.item_kind, r.title) for r in archive.profile_rows] == [("watched", "The Matrix")]
+    assert [lst.slug for lst in archive.lists] == ["active"]
+    assert [r.title for r in archive.lists[0].rows] == ["The Matrix"]
+
+
+def test_parse_export_zip_rejects_archive_with_only_deleted_or_orphaned_csvs():
+    data = _zip_of(
+        {
+            "deleted/watched.csv": _WATCHED_CSV,
+            "deleted/lists/old.csv": b"Position,Name,Year,URL\n1,Gone,2020,https://boxd.it/g\n",
+            "orphaned/ratings.csv": (
+                b"Date,Name,Year,Letterboxd URI,Rating\n2026-01-01,Orph,2020,u,3\n"
+            ),
+        }
+    )
+    with pytest.raises(LetterboxdError, match="No recognized Letterboxd CSV files"):
+        parse_export_zip(data)
+
+
+def test_parse_export_zip_with_only_top_level_lists_keeps_lists_prefix():
+    data = _zip_of(
+        {
+            "lists/favorites.csv": b"Position,Name,Year,URL\n1,The Matrix,1999,https://boxd.it/m\n",
+        }
+    )
+    archive = parse_export_zip(data)
+    assert archive.profile_rows == []
+    assert [(lst.slug, [r.title for r in lst.rows]) for lst in archive.lists] == [
+        ("lists/favorites".removeprefix("lists/"), ["The Matrix"])
+    ]
+
+
 def test_parse_export_zip_rejects_invalid_and_empty_archives():
     with pytest.raises(LetterboxdError):
         parse_export_zip(b"not-a-zip")

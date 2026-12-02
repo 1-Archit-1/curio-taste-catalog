@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from curio.clients.letterboxd import parse_export_zip
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import TmdbClient
-from curio.db.models.catalogs import WatchHistory
+from curio.db.models.catalogs import MediaItem, WatchHistory
 from curio.db.models.sources import ImportIssue, Source, SourceItem, UserSource
 from curio.repositories import sources as sources_repo
 from curio.services import sources as sources_service
@@ -510,12 +510,12 @@ async def test_titles_without_a_movie_match_are_matched_against_tv(
             },
         )
     )
-    respx_mock.get(f"{TMDB_BASE}/movie/603").mock(
+    movie_detail = respx_mock.get(f"{TMDB_BASE}/movie/603").mock(
         return_value=httpx.Response(
             200, text=(TMDB_FIXTURES / "movie_603.json").read_text(encoding="utf-8")
         )
     )
-    respx_mock.get(f"{TMDB_BASE}/tv/1396").mock(
+    tv_detail = respx_mock.get(f"{TMDB_BASE}/tv/1396").mock(
         return_value=httpx.Response(
             200, text=(TMDB_FIXTURES / "tv_1396.json").read_text(encoding="utf-8")
         )
@@ -530,8 +530,14 @@ async def test_titles_without_a_movie_match_are_matched_against_tv(
     result = await _import(session, tmdb, settings, user, zip_bytes)
 
     assert (result.matched_count, result.issue_count) == (2, 0)
+    assert not movie_detail.called
+    assert not tv_detail.called
     items = await _items(session, result.sources[0].source.id)
     assert items == {("movie", 603, "watched", None), ("series", 1396, "watched", None)}
+    stub_movie = await session.get(MediaItem, ("movie", 603))
+    stub_series = await session.get(MediaItem, ("series", 1396))
+    assert stub_movie is not None and stub_movie.hydrated_at is None
+    assert stub_series is not None and stub_series.hydrated_at is None
     # A confident movie match never searches TV for that title.
     tv_queries = [c.request.url.params["query"] for c in search_tv.calls]
     assert tv_queries == ["Breaking Bad"]

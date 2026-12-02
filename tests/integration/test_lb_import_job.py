@@ -132,6 +132,9 @@ async def test_lb_import_runs_in_the_worker_and_is_idempotent(
         "source_count": 2,
     }
     assert [e["step"] for e in status["events"]][-1] == "completed"
+    assert "hydrate" not in [e["step"] for e in status["events"]]
+    assert not routes["movie_603"].called
+    assert not routes["movie_87101"].called
     assert await _upload_count(audit_session_factory, uid) == 0
 
     listed = (await committed_client.get("/api/sources")).json()["sources"]
@@ -140,11 +143,18 @@ async def test_lb_import_runs_in_the_worker_and_is_idempotent(
     async with audit_session_factory() as s:
         history = list(await s.scalars(select(WatchHistory).where(WatchHistory.user_id == uid)))
         matrix = await s.scalar(select(MediaItem).where(MediaItem.tmdb_id == 603))
+        terminator = await s.scalar(select(MediaItem).where(MediaItem.tmdb_id == 87101))
         owned = list(await s.scalars(select(Source).where(Source.owner_user_id == uid)))
     assert [(h.tmdb_id, h.rating) for h in history] == [(603, 9.0)]
     assert history[0].source_id in {src.id for src in owned}
     assert matrix is not None
-    assert matrix.hydrated_at is not None
+    assert (matrix.name, matrix.year, matrix.hydrated_at) == ("The Matrix", 1999, None)
+    assert terminator is not None
+    assert (terminator.name, terminator.year, terminator.hydrated_at) == (
+        "Terminator Genisys",
+        2015,
+        None,
+    )
 
     # Importing the same export again changes nothing.
     again = await _upload(committed_client, build_fixture_zip())

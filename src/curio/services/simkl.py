@@ -253,7 +253,7 @@ async def _store_grant(
     await sources_service.subscribe_user_to_source(
         session, user_id=user_id, source=source, role=SIMKL_SOURCE_ROLE
     )
-    await simkl_repo.upsert_connection(
+    connection = await simkl_repo.upsert_connection(
         session,
         user_id=user_id,
         source_id=source.id,
@@ -265,11 +265,27 @@ async def _store_grant(
         simkl_account_name=name,
     )
     await sources_repo.clear_source_error(session, source_id=source.id)
+    # Fence out any running sync on the superseded grant and free the active-sync slot.
+    cancelled_ids = await jobs_repo.cancel_running_jobs(
+        session, user_id=user_id, job_kind="simkl_sync"
+    )
+    for job_id in cancelled_ids:
+        await jobs_repo.notify_job_event(session, job_id=job_id, event_id=None, status="cancelled")
     # A new grant ends a pause. Jobs that waited for it run again; if there are none, start one.
     await keys_service.resume_key_and_jobs(session, user_id=user_id, key_type=KeyType.SIMKL)
+    await jobs_repo.update_queued_job_payload(
+        session,
+        user_id=user_id,
+        job_kind="simkl_sync",
+        payload={"grant_id": str(connection.grant_id)},
+    )
     if not await jobs_repo.has_active_job(session, user_id=user_id, job_kind="simkl_sync"):
         await jobs_service.enqueue_job(
-            session, user_id=user_id, job_kind="simkl_sync", trigger="connect"
+            session,
+            user_id=user_id,
+            job_kind="simkl_sync",
+            trigger="connect",
+            payload={"grant_id": str(connection.grant_id)},
         )
 
 
@@ -295,9 +311,10 @@ async def _queue_revocation(
 # --- Sync and disconnect ----------------------------------------------------------------------
 
 
-async def request_sync(session: AsyncSession, *, user_id: UUID) -> Job:
+async def request_sync(session: AsyncSession, *, user_id: UUID, full: bool = False) -> Job:
     """Queue a `simkl_sync` job for "Sync now".
 
+    When `full` is True, clears `activities_snapshot` so the next sync pulls the entire library.
     Raises `SimklNotConnectedError`, `SimklReconnectRequiredError`, or
     `jobs_service.DuplicateJobError` when one is queued, running or paused already.
     """
@@ -308,7 +325,15 @@ async def request_sync(session: AsyncSession, *, user_id: UUID) -> Job:
         raise SimklReconnectRequiredError("Simkl needs to be reconnected before it can sync.")
     if await jobs_repo.has_active_job(session, user_id=user_id, job_kind="simkl_sync"):
         raise jobs_service.DuplicateJobError("a Simkl sync is already in progress")
-    return await jobs_service.enqueue_job(session, user_id=user_id, job_kind="simkl_sync")
+    job = await jobs_service.enqueue_job(
+        session,
+        user_id=user_id,
+        job_kind="simkl_sync",
+        payload={"grant_id": str(connection.grant_id)},
+    )
+    if full:
+        await simkl_repo.clear_activities_snapshot(session, user_id=user_id)
+    return job
 
 
 async def disconnect(session: AsyncSession, *, user_id: UUID) -> Job:
@@ -326,6 +351,11 @@ async def disconnect(session: AsyncSession, *, user_id: UUID) -> Job:
         session, user_id=user_id, refresh_token_ciphertext=connection.refresh_token_ciphertext
     )
     await jobs_repo.cancel_unstarted_jobs(session, user_id=user_id, job_kind="simkl_sync")
+    cancelled_ids = await jobs_repo.cancel_running_jobs(
+        session, user_id=user_id, job_kind="simkl_sync"
+    )
+    for job_id in cancelled_ids:
+        await jobs_repo.notify_job_event(session, job_id=job_id, event_id=None, status="cancelled")
     await sources_repo.delete_source(session, source_id=connection.source_id)
     await sources_service.resync_watch_history(session, user_id=user_id)
     return job

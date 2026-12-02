@@ -67,6 +67,11 @@ class SimklConnection(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    grant_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        nullable=False,
+        server_default=text("gen_random_uuid()"),
+    )
     source_id: Mapped[UUID] = mapped_column(
         Uuid,
         ForeignKey("sources.id", ondelete="CASCADE"),

@@ -38,7 +38,6 @@ from curio.db.models.jobs import Job
 from curio.db.models.sources import ImportIssue, Source, SourceItem, UserSource
 from curio.repositories import sources as sources_repo
 from curio.services import keys as keys_service
-from curio.services import media as media_service
 from curio.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -644,7 +643,7 @@ async def import_export_archive(
     archive: LetterboxdExportArchive,
     role: str,
     client: TmdbClient,
-    settings: Settings,
+    settings: Settings | None = None,
     emit_step: EmitStep | None = None,
 ) -> ImportResult:
     """Match an export's rows through TMDB and replace the user's export sources with them.
@@ -652,7 +651,8 @@ async def import_export_archive(
     Each source is keyed by `(kind, user, file)`, so an upload never writes to anyone else's
     source whatever username it claims. Re-importing replaces a source's items: titles that left
     the export are removed, and so are their ratings. The user's earlier import-issue
-    resolutions are kept and applied again. The caller commits.
+    resolutions are kept and applied again. Matched titles get unhydrated `media_items` stubs;
+    the normal pipelines hydrate them later. The caller commits.
     """
 
     async def step(name: str, message: str, payload: dict[str, Any] | None = None) -> None:
@@ -669,14 +669,6 @@ async def import_export_archive(
             (m.ref.media_type, m.ref.tmdb_id): m.ref for m in matches.values() if m.ref is not None
         }.values()
     )
-    await step("hydrate", f"Fetching details for {len(refs)} titles")
-    try:
-        await media_service.hydrate_titles(session, client, refs, settings=settings)
-    except Exception:
-        # Titles fetched before the failure are worth keeping; the import itself is not written.
-        await session.commit()
-        raise
-    await session.commit()
     await sources_repo.ensure_media_item_stubs(
         session,
         [
