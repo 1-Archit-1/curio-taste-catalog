@@ -36,7 +36,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0006"]
+    assert versions == ["0007"]
     assert has_vector is not None
 
 
@@ -245,6 +245,66 @@ def test_simkl_migration_constrains_new_values_and_downgrades_with_simkl_rows(
     command.check(cfg)
 
 
+def test_job_queue_hardening_migration_applies_and_downgrades_cleanly(empty_database_url):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "head")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        user_id = _insert_user(conn)
+        indexes = {
+            r[0]
+            for r in conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        }
+        user_columns = {
+            r[0]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
+            )
+        }
+        assert "uq_jobs_active_lb_import" in indexes
+        assert "idx_runs_user_started" not in indexes
+        assert "idx_run_events_user_id" not in indexes
+        assert "jobs_paused_reason" not in user_columns
+
+        # Partial unique index allows one active lb_import per user, then another once finished.
+        conn.execute(
+            "INSERT INTO jobs (user_id, job_kind) VALUES (%s, 'lb_import')",
+            (user_id,),
+        )
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute(
+                "INSERT INTO jobs (user_id, job_kind) VALUES (%s, 'lb_import')",
+                (user_id,),
+            )
+        conn.execute(
+            "UPDATE jobs SET status = 'succeeded' WHERE user_id = %s AND job_kind = 'lb_import'",
+            (user_id,),
+        )
+        conn.execute(
+            "INSERT INTO jobs (user_id, job_kind) VALUES (%s, 'lb_import')",
+            (user_id,),
+        )
+
+    command.downgrade(cfg, "0006")
+    with psycopg.connect(empty_database_url) as conn:
+        indexes = {
+            r[0]
+            for r in conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        }
+        user_columns = {
+            r[0]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
+            )
+        }
+        assert "uq_jobs_active_lb_import" not in indexes
+        assert "idx_runs_user_started" in indexes
+        assert "idx_run_events_user_id" in indexes
+        assert "jobs_paused_reason" in user_columns
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
 def test_concurrent_runs_apply_each_migration_once(empty_database_url):
     env = {**os.environ, "DATABASE_URL": empty_database_url}
 
@@ -262,4 +322,4 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0006"]
+    assert versions == ["0007"]

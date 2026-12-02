@@ -312,7 +312,7 @@ async def _sync_once(
     # than this snapshot and arrives in the next delta.
     activities = await client.get_activities(access_token)
     plan = plan_sync(saved, activities)
-    await emit_step("plan", "Checking Simkl for changes", None)  # commits; nothing is written yet
+    await emit_step("plan", "Checking Simkl for changes", None)
     if plan.is_noop:
         result = SyncResult(unchanged=True)
     else:
@@ -329,7 +329,6 @@ async def _sync_once(
     )
     await sources_service.resync_watch_history(session, user_id=user_id)
     await simkl_repo.record_sync_success(session, user_id=user_id, snapshot=activities)
-    await session.commit()
     await emit_step(
         "sync",
         _summary(result),
@@ -343,26 +342,20 @@ async def _sync_once(
     return result
 
 
-async def record_failure(
-    session_factory: async_sessionmaker[AsyncSession],
-    *,
-    user_id: UUID,
-    source_id: UUID,
-    exc: BaseException,
-) -> None:
-    """Store the error on the connection and the source, on a session of its own, so the
-    rollback of the failed sync doesn't discard it.
-    """
-    message = str(exc) if isinstance(exc, SimklError) else UNEXPECTED_ERROR
-    async with session_factory() as session:
-        await simkl_repo.record_sync_failure(
-            session,
-            user_id=user_id,
-            error=message,
-            needs_reconnect=isinstance(exc, SimklAuthError),
-        )
-        await sources_repo.set_source_error(session, source_id=source_id, error=message)
-        await session.commit()
+async def record_job_failure(session: AsyncSession, job: Job, exc: BaseException) -> None:
+    """Store the sync error on the connection and the source on `session` without committing."""
+    simkl_exc = exc.__cause__ if isinstance(exc.__cause__, SimklError) else exc
+    message = str(simkl_exc) if isinstance(simkl_exc, SimklError) else UNEXPECTED_ERROR
+    connection = await simkl_repo.get_connection(session, user_id=job.user_id)
+    if connection is None:
+        return
+    await simkl_repo.record_sync_failure(
+        session,
+        user_id=job.user_id,
+        error=message,
+        needs_reconnect=isinstance(simkl_exc, SimklAuthError),
+    )
+    await sources_repo.set_source_error(session, source_id=connection.source_id, error=message)
 
 
 async def run_sync_job(
@@ -388,39 +381,34 @@ async def run_sync_job(
         raise SimklAuthError("Simkl needs to be reconnected before it can sync.")
     await session.commit()  # end the read transaction before any network call
     async with SimklClient(client_id, secret.get_secret_value()) as client:
-        try:
-            await emit_step("start", "Connecting to Simkl", None)
-            refreshed = False
-            for attempt in (1, 2):
-                token, refreshed_now = await _access_token(
+        await emit_step("start", "Connecting to Simkl", None)
+        refreshed = False
+        for attempt in (1, 2):
+            token, refreshed_now = await _access_token(
+                session,
+                session_factory=session_factory,
+                settings=settings,
+                client=client,
+                job=job,
+                force_refresh=attempt == 2,
+            )
+            refreshed = refreshed or refreshed_now
+            try:
+                await _sync_once(
                     session,
-                    session_factory=session_factory,
-                    settings=settings,
-                    client=client,
-                    job=job,
-                    force_refresh=attempt == 2,
+                    client,
+                    token,
+                    user_id=job.user_id,
+                    source_id=source_id,
+                    emit_step=emit_step,
                 )
-                refreshed = refreshed or refreshed_now
-                try:
-                    await _sync_once(
-                        session,
-                        client,
-                        token,
-                        user_id=job.user_id,
-                        source_id=source_id,
-                        emit_step=emit_step,
-                    )
-                    return
-                except SimklAuthError:
-                    # An expired token the clock didn't predict: refresh once and try again.
-                    # A rejection right after a refresh means the grant itself is gone.
-                    if refreshed:
-                        raise
-                    await session.rollback()
-        except Exception as exc:
-            await session.rollback()
-            await record_failure(session_factory, user_id=job.user_id, source_id=source_id, exc=exc)
-            raise
+                return
+            except SimklAuthError:
+                # An expired token the clock didn't predict: refresh once and try again.
+                # A rejection right after a refresh means the grant itself is gone.
+                if refreshed:
+                    raise
+                await session.rollback()
 
 
 # --- Revocation -------------------------------------------------------------------------------
@@ -473,10 +461,8 @@ async def run_revoke_job(
     await emit_step("revoke", "Simkl access revoked.", None)
 
 
-async def discard_revocation(
-    session_factory: async_sessionmaker[AsyncSession], *, job: Job
-) -> None:
-    """Delete a revocation's sealed token on its own session, after the last failed attempt.
+async def discard_revocation_for_job(session: AsyncSession, job: Job) -> None:
+    """Delete a revocation's sealed token on `session` without committing.
 
     A grant that can't be revoked expires by itself (a refresh token lasts 180 days). Keeping
     its ciphertext for ever would be worse.
@@ -484,8 +470,4 @@ async def discard_revocation(
     revocation_id = revocation_id_of(job)
     if revocation_id is None:
         return
-    async with session_factory() as session:
-        await simkl_repo.delete_revocation(
-            session, user_id=job.user_id, revocation_id=revocation_id
-        )
-        await session.commit()
+    await simkl_repo.delete_revocation(session, user_id=job.user_id, revocation_id=revocation_id)

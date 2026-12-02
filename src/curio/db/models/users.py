@@ -40,7 +40,6 @@ class User(Base):
     addon_token: Mapped[str] = mapped_column(Text, unique=True)
     llm_provider: Mapped[str] = mapped_column(Text, server_default=text("'gemini'"))
     monthly_token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    jobs_paused_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

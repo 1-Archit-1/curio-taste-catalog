@@ -73,7 +73,7 @@ If a run adds fewer than a configured number of new titles, the preset is marked
 ### 8. Keys and pauses
 
 - **Gate.** A preset prompt and Regenerate need every key the preset's pipelines use: TMDB, the user's LLM key, and the embedding provider's key if #20 keeps an API embedding model. The UI disables the prompt box and Regenerate until those keys are present, and says which one is missing.
-- **Pauses are scoped by key.** A 401 or 429 on a key pauses only the work that uses that key. Running out of the monthly token budget pauses only work that spends LLM tokens. Compile jobs and agent runs need the LLM key. Baseline refills need the TMDB key and, if embeddings use an API, that provider's key. This narrows ADR 0002 §5, which pauses all of a user's background runs.
+- **Pauses are scoped by key.** A 401 or auth failure on a key (or a missing key) pauses only the work that uses that key, while transient TMDB 429 rate limits retry with backoff without pausing a valid key. Running out of the monthly token budget pauses only work that spends LLM tokens. Compile jobs and agent runs need the LLM key. Baseline refills need the TMDB key and, if embeddings use an API, that provider's key. This narrows ADR 0002 §5, which pauses all of a user's background runs.
 
 With a local embedding model, a baseline refill uses only TMDB and keeps running while the LLM key is paused. With an API embedding model, refills pause when that key fails. #20 decides which applies.
 

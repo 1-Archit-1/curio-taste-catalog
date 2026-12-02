@@ -8,7 +8,7 @@ Follows ADR 0002:
   the caller's job transaction.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -25,6 +25,7 @@ from curio.db.models.keys import KeyDecryptAudit
 from curio.repositories import jobs as jobs_repo
 from curio.repositories import keys as keys_repo
 from curio.repositories import simkl as simkl_repo
+from curio.repositories import sources as sources_repo
 from curio.repositories import users as users_repo
 from curio.repositories.keys import ApiKeyMetadataRow
 
@@ -91,13 +92,39 @@ async def list_user_key_metadata(
     return {KeyType(row.key_type): row for row in rows}
 
 
+def format_jobs_paused_reason(metadata: Mapping[KeyType, ApiKeyMetadataRow]) -> str | None:
+    """Derive a user-facing summary of paused API keys from `user_api_keys` metadata."""
+    parts = [
+        f"{kt.value}: {row.paused_reason}"
+        for kt, row in sorted(metadata.items(), key=lambda item: item[0].value)
+        if row.paused_reason
+    ]
+    return "; ".join(parts) if parts else None
+
+
 async def delete_user_api_key(
     session: AsyncSession,
     *,
     user_id: UUID,
     key_type: KeyType,
 ) -> bool:
-    return await keys_repo.delete_api_key(session, user_id=user_id, key_type=key_type.value)
+    deleted = await keys_repo.delete_api_key(session, user_id=user_id, key_type=key_type.value)
+    if deleted:
+        cancelled = await jobs_repo.cancel_paused_jobs_for_key(
+            session, user_id=user_id, key_type=key_type.value
+        )
+        for job in cancelled:
+            if job.job_kind == "lb_import":
+                try:
+                    upload_id = UUID(str((job.payload or {})["upload_id"]))
+                except (KeyError, ValueError, TypeError):
+                    pass
+                else:
+                    await sources_repo.delete_upload(session, user_id=user_id, upload_id=upload_id)
+            await jobs_repo.notify_job_event(
+                session, job_id=job.id, event_id=None, status="cancelled"
+            )
+    return deleted
 
 
 async def get_user_api_key(
@@ -124,7 +151,7 @@ async def get_user_api_key(
     )
     if row is None:
         raise KeyNotFoundError(
-            f"no {key_type.value} key configured for user {user_id}",
+            f"No {key_type.value} API key configured.",
             key_type=key_type,
         )
 
@@ -176,7 +203,7 @@ async def get_llm_key(
     if provider is None:
         user = await users_repo.get_user_by_id(session, user_id=user_id)
         if user is None:
-            raise KeyNotFoundError(f"user {user_id} not found")
+            raise KeyNotFoundError("User account not found.")
         provider = KeyType(user.llm_provider)
     elif provider not in LLM_PROVIDERS:
         raise ValueError(f"'{provider.value}' is not an LLM provider")
@@ -307,12 +334,12 @@ async def pause_key_and_jobs(
     key_type: KeyType,
     reason: str,
 ) -> list[UUID]:
-    """Pause `key_type` for `user_id`, pause its queued jobs, and update `jobs_paused_reason`.
+    """Pause `key_type` for `user_id` and pause its queued jobs.
 
     Jobs already `running` are not touched here; each pauses itself when it hits the key error.
 
-    Simkl has no `user_api_keys` row: its pause is `simkl_connections.needs_reconnect`, and it is
-    kept out of `users.jobs_paused_reason`, which reports keys the user can replace in Settings.
+    Simkl has no `user_api_keys` row: its pause is `simkl_connections.needs_reconnect`, which is
+    excluded from Settings' derived `jobs_paused_reason` because there is no key to replace there.
     """
     if key_type is KeyType.SIMKL:
         await simkl_repo.record_sync_failure(
@@ -327,16 +354,12 @@ async def pause_key_and_jobs(
         key_type=key_type.value,
         reason=reason,
     )
-    paused_ids = await jobs_repo.pause_user_jobs_for_key(
+    return await jobs_repo.pause_user_jobs_for_key(
         session,
         user_id=user_id,
         key_type=key_type.value,
         reason=reason,
     )
-    paused_keys = await keys_repo.list_paused_keys(session, user_id=user_id)
-    combined_reason = "; ".join(f"{kt}: {r}" for kt, r in paused_keys) if paused_keys else reason
-    await users_repo.set_jobs_paused_reason(session, user_id=user_id, reason=combined_reason)
-    return paused_ids
 
 
 async def resume_key_and_jobs(
@@ -345,7 +368,7 @@ async def resume_key_and_jobs(
     user_id: UUID,
     key_type: KeyType,
 ) -> list[UUID]:
-    """Clear pause on `key_type`, requeue jobs paused on it, and recompute `jobs_paused_reason`.
+    """Clear pause on `key_type` and requeue jobs paused on it.
 
     A new Simkl grant clears `needs_reconnect` itself when it is stored, so for Simkl this only
     requeues the paused jobs.
@@ -360,12 +383,8 @@ async def resume_key_and_jobs(
         key_type=key_type.value,
         reason=None,
     )
-    resumed_ids = await jobs_repo.resume_user_jobs_for_key(
+    return await jobs_repo.resume_user_jobs_for_key(
         session,
         user_id=user_id,
         key_type=key_type.value,
     )
-    paused_keys = await keys_repo.list_paused_keys(session, user_id=user_id)
-    remaining_reason = "; ".join(f"{kt}: {r}" for kt, r in paused_keys) if paused_keys else None
-    await users_repo.set_jobs_paused_reason(session, user_id=user_id, reason=remaining_reason)
-    return resumed_ids

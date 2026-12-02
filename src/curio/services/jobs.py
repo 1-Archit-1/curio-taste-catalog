@@ -23,7 +23,7 @@ from curio.clients.letterboxd import LetterboxdError
 from curio.clients.providers import KeyType
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.simkl import SimklAuthError, SimklError
-from curio.clients.tmdb import TmdbAuthError, TmdbError, TmdbRateLimitError
+from curio.clients.tmdb import TmdbAuthError, TmdbError
 from curio.db.models.jobs import Job, Run, RunEvent
 from curio.repositories import catalogs as catalogs_repo
 from curio.repositories import jobs as jobs_repo
@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 
 ACTIVE_JOB_CONSTRAINT = "uq_jobs_active_preset_kind"
 ACTIVE_SIMKL_SYNC_CONSTRAINT = "uq_jobs_active_simkl_sync"
+ACTIVE_LB_IMPORT_CONSTRAINT = "uq_jobs_active_lb_import"
 LEASE_LOST_MESSAGE = "Worker stopped responding."
 RETRY_BACKOFF_SECONDS = 10
 
@@ -96,6 +97,10 @@ class PermanentJobError(Exception):
     """
 
 
+class LeaseLostError(Exception):
+    """Raised when a worker loses its lease mid-execution."""
+
+
 # Run errors, `jobs.last_error` and run event messages are shown in the browser. Only these
 # exception types have messages written for users; extend the tuple to expose another type.
 # Every other exception is stored as a generic message and logged in full.
@@ -119,7 +124,7 @@ def key_type_for_exception(exc: BaseException) -> KeyType | None:
     """Return the API key whose failure `exc` reports, or `None` if it is not a key failure."""
     if isinstance(exc, KeyNotFoundError):
         return exc.key_type
-    if isinstance(exc, TmdbAuthError | TmdbRateLimitError):
+    if isinstance(exc, TmdbAuthError):
         return KeyType.TMDB
     if isinstance(exc, SimklAuthError):
         return KeyType.SIMKL
@@ -151,6 +156,8 @@ class JobSpec:
     required_keys: tuple[KeyType, ...]
     handler: JobHandler
     success_message: str
+    on_failure: Callable[[AsyncSession, Job, BaseException], Awaitable[None]] | None = None
+    on_terminal_failure: Callable[[AsyncSession, Job], Awaitable[None]] | None = None
 
 
 async def _run_starter_pipeline(ctx: JobContext) -> None:
@@ -178,24 +185,7 @@ async def _run_lb_import(ctx: JobContext) -> None:
             emit_step=ctx.emit_step,
         )
     except (LetterboxdError, sources_service.ImportJobInputError) as exc:
-        await _discard_import_upload(ctx)
         raise PermanentJobError(str(exc)) from exc
-    except Exception as exc:
-        # A key failure pauses the job, and it will run again, so it still needs the upload.
-        out_of_attempts = ctx.job.attempts >= ctx.job.max_attempts
-        if key_type_for_exception(exc) is None and out_of_attempts:
-            await _discard_import_upload(ctx)
-        raise
-
-
-async def _discard_import_upload(ctx: JobContext) -> None:
-    try:
-        upload_id, _ = sources_service.lb_import_job_input(ctx.job)
-    except sources_service.ImportJobInputError:
-        return
-    await sources_service.discard_upload(
-        ctx.session_factory, user_id=ctx.job.user_id, upload_id=upload_id
-    )
 
 
 async def _run_simkl_sync(ctx: JobContext) -> None:
@@ -224,21 +214,19 @@ async def _run_simkl_revoke(ctx: JobContext) -> None:
             job=ctx.job,
             emit_step=ctx.emit_step,
         )
-    except Exception as exc:
-        permanent = isinstance(exc, SimklError) and exc.permanent
-        if permanent or ctx.job.attempts >= ctx.job.max_attempts:
-            await simkl_sync.discard_revocation(ctx.session_factory, job=ctx.job)
-        if permanent:
+    except SimklError as exc:
+        if exc.permanent:
             raise PermanentJobError(str(exc)) from exc
         raise
 
 
 # Registry of job kinds. To add one (for example `compile`):
 #   1. Write `async def handler(ctx: JobContext) -> None`. Use `ctx.session` for database work
-#      (commit when the work should survive a later failure), `ctx.emit_step(step, message,
-#      payload)` for progress, and `ctx.job.payload` for job input. Raise to fail the attempt:
-#      TMDB auth and rate-limit errors and `KeyNotFoundError` pause the job on that key, and
-#      any other exception retries up to `max_attempts`. Only the exception types in
+#      and leave per-user writes uncommitted so `_execute_job` commits them atomically with
+#      `finish_job`, use `ctx.emit_step(step, message, payload)` for progress, and read
+#      `ctx.job.payload` for job input. Raise to fail the attempt: TMDB auth errors, Simkl auth
+#      errors, and `KeyNotFoundError` pause the job on that key; `TmdbRateLimitError` and any
+#      other transient exception retry up to `max_attempts`. Only the exception types in
 #      `USER_FACING_ERRORS` have their message shown to the user.
 #   2. Add `"<kind>": JobSpec(pipeline=..., required_keys=(KeyType...,), handler=handler,
 #      success_message=...)` below. `required_keys` is checked when the job is enqueued and
@@ -257,18 +245,21 @@ JOB_REGISTRY: dict[str, JobSpec] = {
         required_keys=(KeyType.TMDB,),
         handler=_run_lb_import,
         success_message="Letterboxd export imported.",
+        on_terminal_failure=sources_service.discard_upload_for_job,
     ),
     "simkl_sync": JobSpec(
         pipeline="simkl_sync",
         required_keys=(KeyType.SIMKL,),
         handler=_run_simkl_sync,
         success_message="Simkl synced.",
+        on_failure=simkl_sync.record_job_failure,
     ),
     "simkl_revoke": JobSpec(
         pipeline="simkl_revoke",
         required_keys=(),
         handler=_run_simkl_revoke,
         success_message="Simkl access revoked.",
+        on_terminal_failure=simkl_sync.discard_revocation_for_job,
     ),
 }
 
@@ -332,6 +323,8 @@ async def enqueue_job(
             raise DuplicateJobError("an active job already exists for this preset") from exc
         if violated == ACTIVE_SIMKL_SYNC_CONSTRAINT:
             raise DuplicateJobError("a Simkl sync is already in progress") from exc
+        if violated == ACTIVE_LB_IMPORT_CONSTRAINT:
+            raise DuplicateJobError("an import is already in progress") from exc
         raise
 
 
@@ -513,16 +506,19 @@ async def _finalize_claim(
             )
         return False
     log.error("job %s failed without running: %s", job.id, final_error)
-    await jobs_repo.finish_job(
+    owned = await jobs_repo.finish_job(
         session,
         job_id=job.id,
         worker_id=worker_id,
         status="failed",
         last_error=final_error,
     )
-    await jobs_repo.notify_job_event(
-        session, job_id=job.id, event_id=last_event_id, status="failed"
-    )
+    if owned:
+        if spec is not None and spec.on_terminal_failure is not None:
+            await spec.on_terminal_failure(session, job)
+        await jobs_repo.notify_job_event(
+            session, job_id=job.id, event_id=last_event_id, status="failed"
+        )
     return True
 
 
@@ -618,22 +614,27 @@ async def _execute_job(
                 payload: dict[str, Any] | None = None,
             ) -> None:
                 """Persist a step event and NOTIFY SSE listeners immediately."""
-                event = await jobs_repo.append_run_event(
-                    session,
-                    run_id=this_run_id,
-                    user_id=user_id,
-                    step=step,
-                    message=message,
-                    payload=payload,
-                )
-                await jobs_repo.notify_job_event(
-                    session,
-                    job_id=job_id,
-                    event_id=event.id,
-                    status="running",
-                )
-                # Commit per step so API processes listening on NOTIFY can read the row right away.
-                await session.commit()
+                async with session_factory() as step_session:
+                    if not await jobs_repo.is_job_owned(
+                        step_session, job_id=job_id, worker_id=worker_id
+                    ):
+                        raise LeaseLostError(f"job {job_id} lease lost by {worker_id}")
+                    event = await jobs_repo.append_run_event(
+                        step_session,
+                        run_id=this_run_id,
+                        user_id=user_id,
+                        step=step,
+                        message=message,
+                        payload=payload,
+                    )
+                    await jobs_repo.notify_job_event(
+                        step_session,
+                        job_id=job_id,
+                        event_id=event.id,
+                        status="running",
+                    )
+                    # Commit per step so API processes listening on NOTIFY see the row right away.
+                    await step_session.commit()
 
             await spec.handler(
                 JobContext(
@@ -676,11 +677,16 @@ async def _execute_job(
                 status="succeeded",
             )
             await session.commit()
+        except LeaseLostError:
+            await session.rollback()
+            log.warning("job %s: lease lost during execution by %s", job_id, worker_id)
+            return
         except Exception as exc:
             await session.rollback()
             await _record_failure(
                 session_factory,
                 exc,
+                spec=spec,
                 job=job,
                 run_id=run_id,
                 worker_id=worker_id,
@@ -692,6 +698,7 @@ async def _record_failure(
     session_factory: async_sessionmaker[AsyncSession],
     exc: Exception,
     *,
+    spec: JobSpec,
     job: Job,
     run_id: UUID | None,
     worker_id: str,
@@ -699,22 +706,15 @@ async def _record_failure(
 ) -> None:
     """Pause the job on a key failure, otherwise retry it or fail it for good.
 
-    Every job and run write is fenced: if the worker no longer owns the job, only a log line is
-    written. `run_id` is `None` when the run could not be created.
+    Every job, key-pause, cleanup, and run write is fenced: if the worker no longer owns the job,
+    the transaction is rolled back and only a warning is logged. `run_id` is `None` when the run
+    could not be created.
     """
     job_id = job.id
     message = safe_error_message(exc)
     key_type = key_type_for_exception(exc)
     async with session_factory() as session:
         if key_type is not None:
-            log.warning("job %s paused on %s key: %s", job_id, key_type.value, message)
-            # Pausing the key and the user's queued jobs stands even if this job was lost.
-            await keys_service.pause_key_and_jobs(
-                session,
-                user_id=job.user_id,
-                key_type=key_type,
-                reason=message,
-            )
             owned = await jobs_repo.pause_job(
                 session,
                 job_id=job_id,
@@ -722,6 +722,19 @@ async def _record_failure(
                 key_type=key_type.value,
                 reason=message,
             )
+            if not owned:
+                await session.rollback()
+                log.warning("job %s: lost to another worker; not recording paused", job_id)
+                return
+            log.warning("job %s paused on %s key: %s", job_id, key_type.value, message)
+            await keys_service.pause_key_and_jobs(
+                session,
+                user_id=job.user_id,
+                key_type=key_type,
+                reason=message,
+            )
+            if spec.on_failure is not None:
+                await spec.on_failure(session, job, exc)
             run_status, step, event_message, job_status = (
                 "paused",
                 "paused",
@@ -730,14 +743,8 @@ async def _record_failure(
             )
         else:
             will_retry = job.attempts < job.max_attempts and not isinstance(exc, PermanentJobError)
-            log.exception(
-                "job %s failed (attempt %d/%d)",
-                job_id,
-                job.attempts,
-                job.max_attempts,
-                exc_info=exc,
-            )
             job_status = "queued" if will_retry else "failed"
+            run_status, step, event_message = "failed", "failed", f"Failed: {message}"
             owned = await jobs_repo.finish_job(
                 session,
                 job_id=job_id,
@@ -750,10 +757,22 @@ async def _record_failure(
                     else None
                 ),
             )
-            run_status, step, event_message = "failed", "failed", f"Failed: {message}"
-        if not owned:
-            log.warning("job %s: lost to another worker; not recording %s", job_id, run_status)
-        elif run_id is not None:
+            if not owned:
+                await session.rollback()
+                log.warning("job %s: lost to another worker; not recording %s", job_id, run_status)
+                return
+            log.exception(
+                "job %s failed (attempt %d/%d)",
+                job_id,
+                job.attempts,
+                job.max_attempts,
+                exc_info=exc,
+            )
+            if spec.on_failure is not None:
+                await spec.on_failure(session, job, exc)
+            if job_status == "failed" and spec.on_terminal_failure is not None:
+                await spec.on_terminal_failure(session, job)
+        if run_id is not None:
             await jobs_repo.finish_run(
                 session,
                 run_id=run_id,
