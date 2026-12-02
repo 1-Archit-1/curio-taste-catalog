@@ -494,3 +494,38 @@ async def cancel_unstarted_jobs(session: AsyncSession, *, user_id: UUID, job_kin
         .values(status="cancelled", finished_at=func.now(), updated_at=func.now())
     )
     return _updated_count(await session.execute(stmt))
+
+
+async def cancel_running_jobs(session: AsyncSession, *, user_id: UUID, job_kind: str) -> list[UUID]:
+    """Cancel the user's `running` jobs of one kind, returning the cancelled job ids."""
+    stmt = (
+        update(Job)
+        .where(
+            Job.user_id == user_id,
+            Job.job_kind == job_kind,
+            Job.status == "running",
+        )
+        .values(status="cancelled", finished_at=func.now(), updated_at=func.now())
+        .returning(Job.id)
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def update_queued_job_payload(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    job_kind: str,
+    payload: dict[str, Any],
+) -> int:
+    """Update `payload` on `queued` jobs of `job_kind` for `user_id`."""
+    stmt = (
+        update(Job)
+        .where(
+            Job.user_id == user_id,
+            Job.job_kind == job_kind,
+            Job.status == "queued",
+        )
+        .values(payload=payload, updated_at=func.now())
+    )
+    return _updated_count(await session.execute(stmt))

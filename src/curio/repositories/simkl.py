@@ -98,7 +98,8 @@ async def upsert_connection(
     stmt = pg_insert(SimklConnection).values(user_id=user_id, **values)
     stmt = (
         stmt.on_conflict_do_update(
-            index_elements=["user_id"], set_={**values, "updated_at": func.now()}
+            index_elements=["user_id"],
+            set_={**values, "grant_id": func.gen_random_uuid(), "updated_at": func.now()},
         )
         .returning(SimklConnection)
         .execution_options(populate_existing=True)
@@ -110,14 +111,21 @@ async def update_connection_tokens(
     session: AsyncSession,
     *,
     user_id: UUID,
+    expected_grant_id: UUID,
+    expected_refresh_ciphertext: bytes,
     access_token_ciphertext: bytes,
     refresh_token_ciphertext: bytes,
     access_expires_at: datetime,
     scope: str,
-) -> None:
-    await session.execute(
+) -> bool:
+    """Persist refreshed tokens only if the grant and prior refresh token still match."""
+    result = await session.execute(
         update(SimklConnection)
-        .where(SimklConnection.user_id == user_id)
+        .where(
+            SimklConnection.user_id == user_id,
+            SimklConnection.grant_id == expected_grant_id,
+            SimklConnection.refresh_token_ciphertext == expected_refresh_ciphertext,
+        )
         .values(
             access_token_ciphertext=access_token_ciphertext,
             refresh_token_ciphertext=refresh_token_ciphertext,
@@ -126,6 +134,7 @@ async def update_connection_tokens(
             updated_at=func.now(),
         )
     )
+    return (result.rowcount or 0) > 0
 
 
 async def record_sync_success(
@@ -133,11 +142,13 @@ async def record_sync_success(
     *,
     user_id: UUID,
     snapshot: dict[str, Any],
-) -> None:
-    await session.execute(
-        update(SimklConnection)
-        .where(SimklConnection.user_id == user_id)
-        .values(
+    expected_grant_id: UUID | None = None,
+) -> bool:
+    stmt = update(SimklConnection).where(SimklConnection.user_id == user_id)
+    if expected_grant_id is not None:
+        stmt = stmt.where(SimklConnection.grant_id == expected_grant_id)
+    result = await session.execute(
+        stmt.values(
             activities_snapshot=snapshot,
             last_synced_at=func.now(),
             last_error=None,
@@ -145,6 +156,7 @@ async def record_sync_success(
             updated_at=func.now(),
         )
     )
+    return (result.rowcount or 0) > 0
 
 
 async def record_sync_failure(
@@ -153,13 +165,25 @@ async def record_sync_failure(
     user_id: UUID,
     error: str,
     needs_reconnect: bool,
-) -> None:
+    expected_grant_id: UUID | None = None,
+) -> bool:
     """Store the error, and set `needs_reconnect` (never clear it: only a new grant does)."""
     values: dict[str, Any] = {"last_error": error, "updated_at": func.now()}
     if needs_reconnect:
         values["needs_reconnect"] = True
+    stmt = update(SimklConnection).where(SimklConnection.user_id == user_id)
+    if expected_grant_id is not None:
+        stmt = stmt.where(SimklConnection.grant_id == expected_grant_id)
+    result = await session.execute(stmt.values(**values))
+    return (result.rowcount or 0) > 0
+
+
+async def clear_activities_snapshot(session: AsyncSession, *, user_id: UUID) -> None:
+    """Clear the saved `/sync/activities` snapshot so the next sync pulls the library in full."""
     await session.execute(
-        update(SimklConnection).where(SimklConnection.user_id == user_id).values(**values)
+        update(SimklConnection)
+        .where(SimklConnection.user_id == user_id)
+        .values(activities_snapshot=None, updated_at=func.now())
     )
 
 

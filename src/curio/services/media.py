@@ -116,10 +116,9 @@ async def hydrate_titles(
       fetched are written to `session` first and the first error is then raised (a
       `TmdbAuthError` wins). Those writes survive only if the caller commits before re-raising;
       a caller that rolls back on exception (like `api.deps.get_session`) discards them.
-    - A failed refresh of a stale title (any `TmdbError`: 401, 429, 5xx, timeout) is logged as a
-      warning and the cached row is returned instead. Only one exception: when a never-hydrated
-      title could not be fetched, a stale title's `TmdbAuthError` is raised too, so the key gets
-      paused. A batch that is entirely stale therefore never raises a `TmdbError`.
+    - A failed refresh of a stale title with a non-auth `TmdbError` (429, 5xx, timeout) is
+      logged as a warning and the cached row is returned instead. `TmdbAuthError` (401/403) is
+      always raised even on an entirely stale batch, so the user's key is paused promptly.
     - A stale title that TMDB now reports as not found keeps its cached row, and its
       `hydrated_at` is bumped so it isn't refetched on every call.
 
@@ -160,12 +159,13 @@ async def hydrate_titles(
         )
     )
     errors = {k: o for k, o in outcomes.items() if isinstance(o, BaseException)}
-    never_failed = any(k in errors for k in never)
     fatal: list[BaseException] = []
     for key, error in errors.items():
         if isinstance(error, _Skipped):
             continue
-        if key in stale and isinstance(error, TmdbError):
+        if isinstance(error, TmdbAuthError):
+            fatal.append(error)
+        elif key in stale and isinstance(error, TmdbError):
             log.warning(
                 "TMDB refresh of %s %s failed (%s%s); serving the cached row",
                 key[0],
@@ -173,8 +173,6 @@ async def hydrate_titles(
                 type(error).__name__,
                 f", HTTP {error.status_code}" if error.status_code else "",
             )
-            if never_failed and isinstance(error, TmdbAuthError):
-                fatal.append(error)
         else:
             fatal.append(error)
     first_error = next((e for e in fatal if isinstance(e, TmdbAuthError)), None) or (

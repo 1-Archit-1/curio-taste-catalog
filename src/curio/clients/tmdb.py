@@ -10,6 +10,7 @@ client. It is never logged; see `clients.redaction`.
 """
 
 import asyncio
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -25,6 +26,8 @@ MediaType = Literal["movie", "series"]
 BASE_URL = "https://api.themoviedb.org/3"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_CAST = 10
+MAX_RETRY_AFTER_SECONDS = 30.0
+TRANSIENT_RETRY_BASE_SECONDS = 0.5
 _TMDB_PATH: dict[MediaType, str] = {"movie": "movie", "series": "tv"}
 
 
@@ -182,7 +185,7 @@ class TmdbClient:
         await self.aclose()
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        """GET with rate limiting and 429 retry. Returns None on 404."""
+        """GET with rate limiting and retries for 429, 5xx, and timeouts. Returns None on 404."""
         query = {**(params or {}), **self._params}
         for attempt in range(self._max_retries + 1):
             await self._limiter.acquire()
@@ -191,6 +194,11 @@ class TmdbClient:
                     f"{BASE_URL}{path}", params=query, headers=self._headers
                 )
             except httpx.TimeoutException:
+                if attempt < self._max_retries:
+                    await self._sleep(
+                        min(TRANSIENT_RETRY_BASE_SECONDS * (2**attempt), MAX_RETRY_AFTER_SECONDS)
+                    )
+                    continue
                 # Omit exception text: it can carry the request URL.
                 raise TmdbError("timed out contacting TMDB") from None
             except httpx.HTTPError:
@@ -203,6 +211,13 @@ class TmdbClient:
                 self._limiter.back_off(delay)
                 await self._sleep(delay)
                 continue
+            if resp.status_code >= 500:
+                if attempt < self._max_retries:
+                    await self._sleep(
+                        min(TRANSIENT_RETRY_BASE_SECONDS * (2**attempt), MAX_RETRY_AFTER_SECONDS)
+                    )
+                    continue
+                raise TmdbError(f"TMDB returned HTTP {resp.status_code}", resp.status_code)
             if resp.status_code == 404:
                 return None
             if resp.status_code in (401, 403):
@@ -308,9 +323,12 @@ def _refs(media_type: MediaType, data: dict[str, Any] | None) -> list[TmdbRef]:
 
 def _retry_delay(resp: httpx.Response, attempt: int) -> float:
     try:
-        return max(0.0, float(resp.headers["Retry-After"]))
+        parsed = float(resp.headers["Retry-After"])
+        if math.isfinite(parsed):
+            return min(max(0.0, parsed), MAX_RETRY_AFTER_SECONDS)
     except (KeyError, ValueError):
-        return float(2**attempt)
+        pass
+    return min(float(2**attempt), MAX_RETRY_AFTER_SECONDS)
 
 
 def _parse_title(media_type: MediaType, data: dict[str, Any]) -> TmdbTitle:

@@ -5,8 +5,10 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import respx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.catalogs import MediaItem, WatchHistory
@@ -295,3 +297,46 @@ async def test_dismiss_import_issue(
     assert stored.status == "dismissed"
     pending = await client.get("/api/import-issues", params={"status": "pending"})
     assert pending.json() == {"issues": [], "pending_count": 0}
+
+
+async def test_import_issues_enforce_uniqueness_with_null_years_and_upsert_updates(
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("issue_unique_user")
+    source, issue = await _seed_issue(
+        session, user=user, candidates=[], raw_title="Yearless Film", raw_year=None
+    )
+
+    # Upsert updates the existing pending row rather than creating a duplicate.
+    updated, is_pending = await sources_repo.upsert_import_issue(
+        session,
+        user_id=user.user.id,
+        source_id=source.id,
+        item_kind="rating",
+        raw_title="Yearless Film",
+        raw_year=None,
+        letterboxd_url=None,
+        rating=8.0,
+        watched_at=None,
+        confidence=0.72,
+        candidate_matches=[],
+    )
+    assert is_pending is True
+    assert updated.id == issue.id
+    assert updated.rating == 8.0
+    assert updated.letterboxd_url == "https://boxd.it/x"
+
+    # Direct duplicate insert with NULL raw_year is rejected by the unique constraint.
+    async with session.begin_nested():
+        session.add(
+            ImportIssue(
+                user_id=user.user.id,
+                source_id=source.id,
+                item_kind="rating",
+                raw_title="Yearless Film",
+                raw_year=None,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.flush()

@@ -36,7 +36,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0007"]
+    assert versions == ["0008"]
     assert has_vector is not None
 
 
@@ -305,6 +305,60 @@ def test_job_queue_hardening_migration_applies_and_downgrades_cleanly(empty_data
     command.check(cfg)
 
 
+def test_connector_fixes_migration_applies_and_downgrades_cleanly(empty_database_url):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "head")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        user_id = _insert_user(conn)
+        simkl_id = conn.execute(
+            "INSERT INTO sources (kind, owner_user_id, external_key, label) "
+            "VALUES ('simkl', %s, 'account', 'Simkl') RETURNING id",
+            (user_id,),
+        ).fetchone()[0]
+        grant_id = conn.execute(
+            "INSERT INTO simkl_connections (user_id, source_id, access_token_ciphertext, "
+            "refresh_token_ciphertext, access_expires_at, scope) "
+            "VALUES (%s, %s, '\\x01', '\\x02', now(), 'media:read') RETURNING grant_id",
+            (user_id, simkl_id),
+        ).fetchone()[0]
+        assert isinstance(grant_id, uuid.UUID)
+
+        lb_id = conn.execute(
+            "INSERT INTO sources (kind, owner_user_id, external_key, label) "
+            "VALUES ('lb_profile_csv', %s, 'profile', 'LB') RETURNING id",
+            (user_id,),
+        ).fetchone()[0]
+        # Import issues enforce uniqueness across (user, source, item_kind, raw_title, raw_year),
+        # treating NULL raw_year as distinct-not-equal (NULLs not distinct).
+        insert_issue = (
+            "INSERT INTO import_issues (user_id, source_id, item_kind, raw_title, raw_year) "
+            "VALUES (%s, %s, 'watched', 'Untitled', NULL)"
+        )
+        conn.execute(insert_issue, (user_id, lb_id))
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute(insert_issue, (user_id, lb_id))
+
+    command.downgrade(cfg, "0007")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        simkl_columns = {
+            r[0]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'simkl_connections'"
+            )
+        }
+        assert "grant_id" not in simkl_columns
+        # Without the constraint, duplicate NULL-year rows are no longer rejected at DB level.
+        conn.execute(
+            "INSERT INTO import_issues (user_id, source_id, item_kind, raw_title, raw_year) "
+            "SELECT user_id, source_id, item_kind, raw_title, raw_year FROM import_issues LIMIT 1"
+        )
+        conn.execute("DELETE FROM import_issues")
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
 def test_concurrent_runs_apply_each_migration_once(empty_database_url):
     env = {**os.environ, "DATABASE_URL": empty_database_url}
 
@@ -322,4 +376,4 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0007"]
+    assert versions == ["0008"]

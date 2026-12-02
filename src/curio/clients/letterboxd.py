@@ -347,18 +347,42 @@ def _parse_list_csv(text: str, slug: str) -> LetterboxdExportList:
     return LetterboxdExportList(slug=slug, name=list_name, url=list_url, rows=rows)
 
 
+_IGNORED_WRAPPER_FOLDERS = frozenset({"lists", "deleted", "orphaned"})
+
+
 def _strip_root_prefix(names: list[str]) -> dict[str, str]:
-    """Map normalized relative path (e.g. 'ratings.csv') to archive member name."""
-    mapping: dict[str, str] = {}
+    """Map normalized relative path (e.g. 'ratings.csv') to archive member name.
+
+    Ignores directory entries, macOS `__MACOSX/` metadata, `deleted/`, `orphaned/`, and any
+    nested subdirectories other than top-level `lists/*.csv`.
+    """
+    entries: list[tuple[str, list[str]]] = []
     for member in names:
-        if member.endswith("/"):
+        normalized = member.replace("\\", "/")
+        if normalized.endswith("/"):
             continue
-        parts = [p for p in member.replace("\\", "/").split("/") if p]
-        if not parts:
+        parts = [p for p in normalized.split("/") if p]
+        if not parts or parts[0] == "__MACOSX":
             continue
-        # Handle both flat zips ('ratings.csv') and folder exports ('export-dir/ratings.csv').
-        rel = f"lists/{parts[-1]}" if len(parts) >= 2 and parts[-2] == "lists" else parts[-1]
-        mapping[rel] = member
+        entries.append((member, parts))
+
+    if not entries:
+        return {}
+
+    first_parts = {parts[0] for _, parts in entries}
+    if (
+        len(first_parts) == 1
+        and all(len(parts) >= 2 for _, parts in entries)
+        and next(iter(first_parts)) not in _IGNORED_WRAPPER_FOLDERS
+    ):
+        entries = [(member, parts[1:]) for member, parts in entries]
+
+    mapping: dict[str, str] = {}
+    for member, parts in entries:
+        if len(parts) == 1:
+            mapping[parts[0]] = member
+        elif len(parts) == 2 and parts[0] == "lists":
+            mapping[f"lists/{parts[1]}"] = member
     return mapping
 
 

@@ -61,13 +61,23 @@ UNEXPECTED_ERROR = "Unexpected error while syncing Simkl. See worker logs."
 # `/sync/all-items/{type}` takes `shows`; `/sync/activities` names the same bucket `tv_shows`.
 _ACTIVITY_BUCKET: dict[SimklType, str] = {"shows": "tv_shows", "movies": "movies", "anime": "anime"}
 _LIST_BUCKETS = ("watching", "plantowatch", "hold", "completed", "dropped")
-# Simkl's `completed` is `watched` here. `plantowatch` and `hold` aren't watch history.
-_KIND_BY_STATUS = {"completed": "watched", "watching": "watching", "dropped": "dropped"}
+# Simkl's `completed` is `watched` and `plantowatch` is `watchlist`; `hold` is excluded.
+# `watchlist` is stored in `source_items` and ignored by `resync_watch_history` (ADR 0009, 0010).
+_KIND_BY_STATUS = {
+    "completed": "watched",
+    "watching": "watching",
+    "dropped": "dropped",
+    "plantowatch": "watchlist",
+}
 # Only anime can put two Simkl entries on one TMDB title (a show split into seasons or parts).
 # The one that says most about the user's current state wins.
-_KIND_RANK = {"watching": 0, "watched": 1, "dropped": 2}
+_KIND_RANK = {"watching": 0, "watched": 1, "dropped": 2, "watchlist": 3}
 
 Title = tuple[MediaType, int]
+
+
+class _ConnectionSuperseded(Exception):
+    """The Simkl connection was disconnected or replaced while this sync was running."""
 
 
 @dataclass
@@ -130,9 +140,10 @@ def reduce_entries(
 ) -> tuple[dict[Title, dict[str, Any] | None], list[dict[str, object]]]:
     """Reduce Simkl entries to one item (or none) per title, and the media stubs they need.
 
-    `completed` becomes `watched`; `watching` and `dropped` keep their names. A title that only
-    has `plantowatch` or `hold` entries maps to `None`: it isn't history, so any stored item
-    for it has to go. The rating is Simkl's `user_rating` as it is, 1-10 (ADR 0009).
+    `completed` becomes `watched`, `plantowatch` becomes `watchlist`, and `watching` and `dropped`
+    keep their names. A title that only has `hold` entries maps to `None`: any stored item for it
+    has to go. `resync_watch_history` ignores `watchlist` items so they stay out of watch history.
+    The rating is Simkl's `user_rating` as it is, 1-10 (ADR 0009).
     """
     grouped: dict[Title, list[SimklEntry]] = {}
     for entry in entries:
@@ -172,34 +183,38 @@ async def _access_token(
     settings: Settings,
     client: SimklClient,
     job: Job,
+    grant_id: UUID,
     force_refresh: bool,
 ) -> tuple[str, bool]:
     """The user's access token, refreshed first if it is about to expire (or `force_refresh`).
 
-    Returns `(token, refreshed)`. The connection row is locked while this runs: a grant has one
-    live access token, and a refresh kills the previous one, so concurrent refreshes would keep
-    invalidating each other. After a refresh the new token is committed at once, before anything
-    else can fail, because the old one no longer works.
+    Returns `(token, refreshed)`. Reads the connection without holding a row lock across the
+    outbound HTTP refresh call, then persists the new tokens conditionally on `grant_id` and the
+    prior refresh ciphertext. Raises `_ConnectionSuperseded` if the grant was disconnected or
+    replaced.
     """
-    connection = await simkl_repo.get_connection(session, user_id=job.user_id, for_update=True)
-    if connection is None:
-        raise SimklConfigError("Simkl is not connected.")
+    connection = await simkl_repo.get_connection(session, user_id=job.user_id)
+    if connection is None or connection.grant_id != grant_id:
+        raise _ConnectionSuperseded
+    prior_refresh_ct = connection.refresh_token_ciphertext
+    expires_soon = connection.access_expires_at - datetime.now(UTC) <= REFRESH_WITHIN
     access, refresh = await keys_service.decrypt_simkl_secrets(
         session_factory,
         user_id=job.user_id,
         job_id=str(job.id),
         reason="simkl sync",
         private_key=settings.key_private_key,
-        ciphertexts=[connection.access_token_ciphertext, connection.refresh_token_ciphertext],
+        ciphertexts=[connection.access_token_ciphertext, prior_refresh_ct],
     )
-    expires_soon = connection.access_expires_at - datetime.now(UTC) <= REFRESH_WITHIN
+    await session.commit()  # close DB transaction before any outbound HTTP call
     if not (force_refresh or expires_soon):
-        await session.commit()  # release the lock
         return access, False
     tokens = await client.refresh(refresh)
-    await simkl_repo.update_connection_tokens(
+    updated = await simkl_repo.update_connection_tokens(
         session,
         user_id=job.user_id,
+        expected_grant_id=grant_id,
+        expected_refresh_ciphertext=prior_refresh_ct,
         access_token_ciphertext=keys_service.seal_in_worker(
             settings.key_private_key, tokens.access_token
         ),
@@ -210,6 +225,8 @@ async def _access_token(
         scope=tokens.scope,
     )
     await session.commit()
+    if not updated:
+        raise _ConnectionSuperseded
     return tokens.access_token, True
 
 
@@ -302,11 +319,12 @@ async def _sync_once(
     *,
     user_id: UUID,
     source_id: UUID,
+    grant_id: UUID,
     emit_step: EmitStep,
 ) -> SyncResult:
     connection = await simkl_repo.get_connection(session, user_id=user_id)
-    if connection is None:
-        raise SimklConfigError("Simkl is not connected.")
+    if connection is None or connection.grant_id != grant_id or connection.source_id != source_id:
+        raise _ConnectionSuperseded
     saved = connection.activities_snapshot
     # Read before pulling, never after: a change made during the pull then still counts as newer
     # than this snapshot and arrives in the next delta.
@@ -317,6 +335,9 @@ async def _sync_once(
         result = SyncResult(unchanged=True)
     else:
         fetched, present = await _fetch(client, access_token, plan)
+        current = await simkl_repo.get_connection(session, user_id=user_id)
+        if current is None or current.grant_id != grant_id or current.source_id != source_id:
+            raise _ConnectionSuperseded
         result = await _apply(
             session, source_id=source_id, plan=plan, fetched=fetched, present=present
         )
@@ -328,7 +349,11 @@ async def _sync_once(
         last_error=None,
     )
     await sources_service.resync_watch_history(session, user_id=user_id)
-    await simkl_repo.record_sync_success(session, user_id=user_id, snapshot=activities)
+    updated = await simkl_repo.record_sync_success(
+        session, user_id=user_id, snapshot=activities, expected_grant_id=grant_id
+    )
+    if not updated:
+        raise _ConnectionSuperseded
     await emit_step(
         "sync",
         _summary(result),
@@ -346,16 +371,27 @@ async def record_job_failure(session: AsyncSession, job: Job, exc: BaseException
     """Store the sync error on the connection and the source on `session` without committing."""
     simkl_exc = exc.__cause__ if isinstance(exc.__cause__, SimklError) else exc
     message = str(simkl_exc) if isinstance(simkl_exc, SimklError) else UNEXPECTED_ERROR
+    raw_grant_id = (job.payload or {}).get("grant_id")
+    expected_grant_id: UUID | None = None
+    if raw_grant_id is not None:
+        try:
+            expected_grant_id = UUID(str(raw_grant_id))
+        except ValueError:
+            return
     connection = await simkl_repo.get_connection(session, user_id=job.user_id)
-    if connection is None:
+    if connection is None or (
+        expected_grant_id is not None and connection.grant_id != expected_grant_id
+    ):
         return
-    await simkl_repo.record_sync_failure(
+    updated = await simkl_repo.record_sync_failure(
         session,
         user_id=job.user_id,
         error=message,
         needs_reconnect=isinstance(simkl_exc, SimklAuthError),
+        expected_grant_id=expected_grant_id,
     )
-    await sources_repo.set_source_error(session, source_id=connection.source_id, error=message)
+    if updated:
+        await sources_repo.set_source_error(session, source_id=connection.source_id, error=message)
 
 
 async def run_sync_job(
@@ -375,7 +411,11 @@ async def run_sync_job(
         session, user_id=job.user_id
     )
     if connection is None:
-        raise SimklConfigError("Simkl is not connected.")
+        return
+    payload_grant_id = (job.payload or {}).get("grant_id")
+    if payload_grant_id is not None and str(connection.grant_id) != str(payload_grant_id):
+        return
+    grant_id = connection.grant_id
     source_id = connection.source_id
     if connection.needs_reconnect:
         raise SimklAuthError("Simkl needs to be reconnected before it can sync.")
@@ -383,32 +423,38 @@ async def run_sync_job(
     async with SimklClient(client_id, secret.get_secret_value()) as client:
         await emit_step("start", "Connecting to Simkl", None)
         refreshed = False
-        for attempt in (1, 2):
-            token, refreshed_now = await _access_token(
-                session,
-                session_factory=session_factory,
-                settings=settings,
-                client=client,
-                job=job,
-                force_refresh=attempt == 2,
-            )
-            refreshed = refreshed or refreshed_now
-            try:
-                await _sync_once(
+        try:
+            for attempt in (1, 2):
+                token, refreshed_now = await _access_token(
                     session,
-                    client,
-                    token,
-                    user_id=job.user_id,
-                    source_id=source_id,
-                    emit_step=emit_step,
+                    session_factory=session_factory,
+                    settings=settings,
+                    client=client,
+                    job=job,
+                    grant_id=grant_id,
+                    force_refresh=attempt == 2,
                 )
-                return
-            except SimklAuthError:
-                # An expired token the clock didn't predict: refresh once and try again.
-                # A rejection right after a refresh means the grant itself is gone.
-                if refreshed:
-                    raise
-                await session.rollback()
+                refreshed = refreshed or refreshed_now
+                try:
+                    await _sync_once(
+                        session,
+                        client,
+                        token,
+                        user_id=job.user_id,
+                        source_id=source_id,
+                        grant_id=grant_id,
+                        emit_step=emit_step,
+                    )
+                    return
+                except SimklAuthError:
+                    # An expired token the clock didn't predict: refresh once and try again.
+                    # A rejection right after a refresh means the grant itself is gone.
+                    if refreshed:
+                        raise
+                    await session.rollback()
+        except _ConnectionSuperseded:
+            await session.rollback()
+            return
 
 
 # --- Revocation -------------------------------------------------------------------------------

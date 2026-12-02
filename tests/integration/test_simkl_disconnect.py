@@ -1,7 +1,9 @@
 """Disconnecting Simkl: the source goes at once, a worker revokes the grant, tokens stay sealed."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from urllib.parse import parse_qs
+from uuid import UUID
 
 import httpx
 import pytest
@@ -392,3 +394,65 @@ async def test_reclaim_past_max_attempts_deletes_the_orphaned_revocation(
     assert final.last_error == jobs_service.LEASE_LOST_MESSAGE
     assert await _revocations(audit_session_factory, uid) == []
     assert simkl.revoke.call_count == 0
+
+
+async def test_disconnect_while_sync_is_running_exits_cleanly_without_errors_or_retries(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: SessionFactory,
+    migrated_database_url: str,
+    keypair: Keypair,
+    make_committed_user: MakeUser,
+    simkl: SimklMock,
+):
+    user = await make_committed_user("simkl_disc_running_user")
+    uid = user.user.id
+    await login(committed_client, user.login_token)
+    source_id = await seed_connection(audit_session_factory, keypair, uid)
+    simkl.set_activities(load("activities.json"))
+
+    in_fetch = asyncio.Event()
+    release_fetch = asyncio.Event()
+
+    async def slow_shows(_: httpx.Request) -> httpx.Response:
+        in_fetch.set()
+        await release_fetch.wait()
+        return httpx.Response(200, json=load("all_items_shows.json"))
+
+    simkl.all_items["shows"].mock(side_effect=slow_shows)
+
+    sync_resp = await committed_client.post("/api/simkl/sync")
+    assert sync_resp.status_code == 202
+    sync_job_id = UUID(sync_resp.json()["id"])
+
+    worker_task = asyncio.create_task(
+        run_worker(audit_session_factory, migrated_database_url, keypair)
+    )
+    async with asyncio.timeout(10):
+        await in_fetch.wait()
+
+    # Disconnect while the sync job is mid-fetch (`status == 'running'`).
+    disc_resp = await committed_client.delete("/api/simkl/connection")
+    assert disc_resp.status_code == 200
+
+    release_fetch.set()
+    async with asyncio.timeout(10):
+        assert await worker_task
+
+    async with audit_session_factory() as s:
+        sync_job = await s.get(Job, sync_job_id)
+        connection = await s.get(SimklConnection, uid)
+        source = await s.get(Source, source_id)
+        items_count = await s.scalar(
+            select(func.count()).select_from(SourceItem).where(SourceItem.source_id == source_id)
+        )
+    assert sync_job is not None
+    assert sync_job.status == "cancelled"
+    assert sync_job.last_error is None
+    assert connection is None
+    assert source is None
+    assert items_count == 0
+
+    # The queued simkl_revoke job runs and succeeds cleanly.
+    assert await run_worker(audit_session_factory, migrated_database_url, keypair)
+    (revoke_job,) = await _jobs(audit_session_factory, uid, "simkl_revoke")
+    assert revoke_job.status == "succeeded"

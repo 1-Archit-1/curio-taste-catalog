@@ -19,6 +19,7 @@ from curio.crypto import KeyDecryptor, Keypair, hash_token
 from curio.db.models.jobs import Job
 from curio.db.models.simkl import SimklConnection, SimklOAuthState, SimklRevocation
 from curio.db.models.sources import Source, UserSource
+from curio.repositories import simkl as simkl_repo
 from curio.services import keys as keys_service
 from curio.services import simkl as simkl_service
 from curio.services.users import ProvisionedUser
@@ -216,7 +217,7 @@ async def test_successful_callback_stores_sealed_tokens_and_queues_a_sync(
     assert connection.activities_snapshot is None
     assert timedelta(days=6) < connection.access_expires_at - datetime.now(UTC) <= timedelta(days=7)
     assert [(j.job_kind, j.status, j.trigger, j.payload) for j in jobs] == [
-        ("simkl_sync", "queued", "connect", None)
+        ("simkl_sync", "queued", "connect", {"grant_id": str(connection.grant_id)})
     ]
     assert jobs[0].required_keys == ["simkl"]
     assert states == []  # the state was spent
@@ -454,6 +455,9 @@ async def test_reconnecting_replaces_the_grant_revokes_the_old_one_and_clears_a_
     )
     # The old grant was rejected and its queued sync job is paused.
     async with audit_session_factory() as s:
+        before = await simkl_repo.get_connection(s, user_id=uid)
+        assert before is not None
+        old_grant_id = before.grant_id
         paused_job = await simkl_service.request_sync(s, user_id=uid)
         await s.commit()
         paused_job_id = paused_job.id
@@ -463,6 +467,12 @@ async def test_reconnecting_replaces_the_grant_revokes_the_old_one_and_clears_a_
             user_id=uid,
             key_type=KeyType.SIMKL,
             reason="Simkl rejected the stored access token.",
+        )
+        await simkl_repo.record_sync_failure(
+            s,
+            user_id=uid,
+            error="Simkl rejected the stored access token.",
+            needs_reconnect=True,
         )
         await s.commit()
     status = (await committed_client.get("/api/simkl/connection")).json()
@@ -477,6 +487,7 @@ async def test_reconnecting_replaces_the_grant_revokes_the_old_one_and_clears_a_
         jobs = list(await s.scalars(select(Job).where(Job.user_id == uid)))
         sources = list(await s.scalars(select(Source).where(Source.owner_user_id == uid)))
     assert connection is not None
+    assert connection.grant_id != old_grant_id
     assert (connection.needs_reconnect, connection.last_error) == (False, None)
     assert connection.activities_snapshot is None  # the next sync is a full pull
     assert len(sources) == 1  # same source, not a second one
@@ -489,7 +500,9 @@ async def test_reconnecting_replaces_the_grant_revokes_the_old_one_and_clears_a_
     assert by_kind["simkl_revoke"].required_keys == []
     # The paused sync runs again; no second one is queued next to it.
     syncs = [j for j in jobs if j.job_kind == "simkl_sync"]
-    assert [(j.id, j.status, j.paused_key_type) for j in syncs] == [(paused_job_id, "queued", None)]
+    assert [(j.id, j.status, j.paused_key_type, j.payload) for j in syncs] == [
+        (paused_job_id, "queued", None, {"grant_id": str(connection.grant_id)})
+    ]
     assert (await committed_client.get("/api/simkl/connection")).json()["needs_reconnect"] is False
 
 

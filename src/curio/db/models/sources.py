@@ -175,6 +175,15 @@ class ImportIssue(Base):
         ),
         Index("idx_import_issues_user_status", "user_id", "status"),
         Index("idx_import_issues_user_source", "user_id", "source_id"),
+        UniqueConstraint(
+            "user_id",
+            "source_id",
+            "item_kind",
+            "raw_title",
+            "raw_year",
+            name="uq_import_issues_user_source_item",
+            postgresql_nulls_not_distinct=True,
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(

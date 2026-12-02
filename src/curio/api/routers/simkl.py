@@ -15,7 +15,7 @@ from starlette.responses import Response
 from curio.api.deps import AppSettings, CurrentUser, DbSession
 from curio.api.schemas.catalogs import MessageResponse
 from curio.api.schemas.jobs import JobOut
-from curio.api.schemas.simkl import SimklConnectResponse, SimklStatusResponse
+from curio.api.schemas.simkl import SimklConnectResponse, SimklStatusResponse, SimklSyncRequest
 from curio.crypto import PublicKeyNotConfiguredError
 from curio.services import auth as auth_service
 from curio.services import jobs as jobs_service
@@ -105,12 +105,16 @@ async def callback(
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
-async def sync_now(user: CurrentUser, session: DbSession) -> JobOut:
+async def sync_now(
+    user: CurrentUser, session: DbSession, payload: SimklSyncRequest | None = None
+) -> JobOut:
     """Queue a `simkl_sync` job. 404 if Simkl isn't connected, 409 if a sync is already active
     or the connection needs to be reconnected.
     """
     try:
-        job = await simkl_service.request_sync(session, user_id=user.id)
+        job = await simkl_service.request_sync(
+            session, user_id=user.id, full=payload.full if payload is not None else False
+        )
     except simkl_service.SimklNotConnectedError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from None
     except (

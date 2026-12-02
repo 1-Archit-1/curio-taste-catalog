@@ -9,6 +9,7 @@ import pytest
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import (
     BASE_URL,
+    MAX_RETRY_AFTER_SECONDS,
     TmdbAuthError,
     TmdbClient,
     TmdbError,
@@ -282,6 +283,102 @@ async def test_gives_up_after_max_retries(respx_mock):
     route = respx_mock.get(f"{BASE_URL}/movie/603").mock(return_value=httpx.Response(429))
     async with make_client(max_retries=2) as client:
         with pytest.raises(TmdbRateLimitError):
+            await client.hydrate("movie", 603)
+    assert route.call_count == 3
+
+
+@pytest.mark.parametrize(
+    ("header", "expected_sleep"),
+    [
+        ("120", MAX_RETRY_AFTER_SECONDS),
+        ("-5", 0.0),
+        ("nan", 1.0),
+        ("inf", 1.0),
+        ("-inf", 1.0),
+        ("not-a-number", 1.0),
+    ],
+)
+async def test_retry_after_caps_oversized_and_handles_invalid_values(
+    respx_mock, header, expected_sleep
+):
+    sleeps: list[float] = []
+
+    async def record(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    respx_mock.get(f"{BASE_URL}/movie/603").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": header}),
+            httpx.Response(200, json=fixture("movie_603.json")),
+        ]
+    )
+    async with TmdbClient(V3_KEY, RateLimiter(1000, sleep=no_sleep), sleep=record) as client:
+        title = await client.hydrate("movie", 603)
+    assert title is not None and title.tmdb_id == 603
+    assert sleeps == [expected_sleep]
+
+
+async def test_retries_transient_5xx_and_recovers_without_limiter_backoff(respx_mock):
+    sleeps: list[float] = []
+    backoffs: list[float] = []
+
+    async def record(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    limiter = RateLimiter(1000, sleep=no_sleep)
+    limiter.back_off = backoffs.append  # type: ignore[method-assign]
+    route = respx_mock.get(f"{BASE_URL}/movie/603").mock(
+        side_effect=[
+            httpx.Response(500),
+            httpx.Response(503),
+            httpx.Response(200, json=fixture("movie_603.json")),
+        ]
+    )
+    async with TmdbClient(V3_KEY, limiter, max_retries=3, sleep=record) as client:
+        title = await client.hydrate("movie", 603)
+    assert title is not None and title.tmdb_id == 603
+    assert route.call_count == 3
+    assert sleeps == [0.5, 1.0]
+    assert backoffs == []
+
+
+async def test_5xx_raises_tmdb_error_after_exhausting_retries(respx_mock):
+    route = respx_mock.get(f"{BASE_URL}/movie/603").mock(return_value=httpx.Response(502))
+    async with make_client(max_retries=2) as client:
+        with pytest.raises(TmdbError) as exc:
+            await client.hydrate("movie", 603)
+    assert exc.value.status_code == 502
+    assert route.call_count == 3
+
+
+async def test_retries_timeout_and_recovers_without_limiter_backoff(respx_mock):
+    sleeps: list[float] = []
+    backoffs: list[float] = []
+
+    async def record(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    limiter = RateLimiter(1000, sleep=no_sleep)
+    limiter.back_off = backoffs.append  # type: ignore[method-assign]
+    route = respx_mock.get(f"{BASE_URL}/movie/603").mock(
+        side_effect=[
+            httpx.ReadTimeout("slow"),
+            httpx.ReadTimeout("slow again"),
+            httpx.Response(200, json=fixture("movie_603.json")),
+        ]
+    )
+    async with TmdbClient(V3_KEY, limiter, max_retries=3, sleep=record) as client:
+        title = await client.hydrate("movie", 603)
+    assert title is not None and title.tmdb_id == 603
+    assert route.call_count == 3
+    assert sleeps == [0.5, 1.0]
+    assert backoffs == []
+
+
+async def test_timeout_raises_tmdb_error_after_exhausting_retries(respx_mock):
+    route = respx_mock.get(f"{BASE_URL}/movie/603").mock(side_effect=httpx.ReadTimeout("slow"))
+    async with make_client(max_retries=2) as client:
+        with pytest.raises(TmdbError, match="timed out contacting TMDB"):
             await client.hydrate("movie", 603)
     assert route.call_count == 3
 

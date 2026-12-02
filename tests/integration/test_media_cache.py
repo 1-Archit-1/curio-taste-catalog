@@ -586,15 +586,14 @@ async def test_stale_refresh_failure_serves_the_cached_row(
     assert any("movie 603" in m and "serving the cached row" in m for m in _warnings(caplog))
 
 
-async def test_entirely_stale_batch_swallows_auth_error(session, tmdb, respx_mock, caplog):
+async def test_entirely_stale_batch_raises_auth_error(session, tmdb, respx_mock):
     await _seed_cached(session, 603, "Old Matrix", age_days=8)
     await _seed_cached(session, 87101, "Old Terminator", age_days=9)
     respx_mock.get(url__regex=rf"{BASE_URL}/movie/\d+").mock(return_value=httpx.Response(401))
-    items = await media_service.hydrate_titles(
-        session, tmdb, [TmdbRef("movie", 603), TmdbRef("movie", 87101)], settings=SETTINGS
-    )
-    assert [i.name for i in items] == ["Old Matrix", "Old Terminator"]
-    assert any("TmdbAuthError" in m for m in _warnings(caplog))
+    with pytest.raises(TmdbAuthError):
+        await media_service.hydrate_titles(
+            session, tmdb, [TmdbRef("movie", 603), TmdbRef("movie", 87101)], settings=SETTINGS
+        )
 
 
 async def test_auth_error_for_a_never_hydrated_title_still_raises(session, tmdb, respx_mock):
