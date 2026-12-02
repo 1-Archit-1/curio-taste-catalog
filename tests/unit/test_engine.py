@@ -46,6 +46,7 @@ def test_models_register_all_expected_tables():
         "served_titles",
         "sources",
         "user_sources",
+        "user_source_priorities",
         "source_items",
         "import_issues",
         "source_uploads",
@@ -67,6 +68,7 @@ def test_per_user_tables_lead_primary_key_with_user_id():
         "watch_history",
         "vetoes",
         "user_sources",
+        "user_source_priorities",
         "import_issues",
     ):
         pk_cols = [col.name for col in Base.metadata.tables[table_name].primary_key.columns]

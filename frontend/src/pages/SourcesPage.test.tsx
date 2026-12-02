@@ -693,4 +693,133 @@ describe("SourcesPage", () => {
     await screen.findByText("Resolved to TMDB #1396.");
     expect(resolved).toEqual([{ media_type: "series", tmdb_id: 1396 }]);
   });
+
+  it("hides Watch History Priority with fewer than 2 self sources and reorders per scope when 2+ exist", async () => {
+    const user = userEvent.setup();
+    const simklId = "11111111-1111-1111-1111-111111111111";
+    const rssId = "22222222-2222-2222-2222-222222222222";
+    const tasteId = "33333333-3333-3333-3333-333333333333";
+
+    const baseSources = [
+      {
+        id: simklId,
+        kind: "simkl",
+        external_key: "account",
+        label: "Simkl (alice)",
+        url: null,
+        role: "self",
+        item_count: 10,
+        last_refreshed_at: "2026-11-22T10:00:00Z",
+        last_error: null,
+        created_at: "2026-11-22T09:00:00Z",
+        updated_at: "2026-11-22T10:00:00Z",
+      },
+      {
+        id: tasteId,
+        kind: "lb_diary_rss",
+        external_key: "friend",
+        label: "Letterboxd RSS (@friend)",
+        url: "https://letterboxd.com/friend/rss/",
+        role: "taste",
+        item_count: 5,
+        last_refreshed_at: "2026-11-22T10:00:00Z",
+        last_error: null,
+        created_at: "2026-11-22T09:00:00Z",
+        updated_at: "2026-11-22T10:00:00Z",
+      },
+    ];
+
+    // First: only 1 self source (Simkl) + 1 taste source -> priority card stays hidden.
+    let currentSources = [...baseSources];
+    let priorities = { movie: [simklId], series: [simklId] };
+    const putBodies: Array<{ scope: string; source_ids: string[] }> = [];
+
+    installApi({
+      "GET /api/sources": () =>
+        jsonResponse({
+          sources: currentSources,
+          self_priorities: priorities,
+        }),
+      "PUT /api/sources/priority": async (req) => {
+        const body = (await req.json()) as {
+          scope: "movie" | "series";
+          source_ids: string[];
+        };
+        putBodies.push(body);
+        priorities = { ...priorities, [body.scope]: body.source_ids };
+        return jsonResponse({
+          sources: currentSources,
+          self_priorities: priorities,
+        });
+      },
+    });
+
+    const firstRender = renderSourcesApp();
+    await screen.findByText("Letterboxd RSS (@friend)");
+    expect(
+      screen.queryByText("Watch History Priority"),
+    ).not.toBeInTheDocument();
+    firstRender.unmount();
+
+    // Second: 2 self sources (Simkl + Letterboxd RSS) -> priority card renders and reorders per scope.
+    currentSources = [
+      ...baseSources,
+      {
+        id: rssId,
+        kind: "lb_diary_rss",
+        external_key: "alice",
+        label: "Letterboxd RSS (@alice)",
+        url: "https://letterboxd.com/alice/rss/",
+        role: "self",
+        item_count: 12,
+        last_refreshed_at: "2026-11-22T10:00:00Z",
+        last_error: null,
+        created_at: "2026-11-22T09:00:00Z",
+        updated_at: "2026-11-22T10:00:00Z",
+      },
+    ];
+    priorities = {
+      movie: [simklId, rssId],
+      series: [simklId, rssId],
+    };
+
+    renderSourcesApp();
+    const prioritySection = await screen.findByRole("region", {
+      name: "Watch History Priority",
+    });
+    expect(prioritySection).toBeInTheDocument();
+
+    // Movies is active by default: #1 Simkl (alice), #2 Letterboxd RSS (@alice).
+    const moveUpButtons = screen.getAllByRole("button", { name: "Move up" });
+    const moveDownButtons = screen.getAllByRole("button", {
+      name: "Move down",
+    });
+    expect(moveUpButtons[0]).toBeDisabled();
+    expect(moveDownButtons[0]).toBeEnabled();
+    expect(moveUpButtons[1]).toBeEnabled();
+    expect(moveDownButtons[1]).toBeDisabled();
+
+    // Move Letterboxd RSS (@alice) up in Movies scope.
+    await user.click(moveUpButtons[1]);
+    await waitFor(() => {
+      expect(putBodies).toEqual([
+        { scope: "movie", source_ids: [rssId, simklId] },
+      ]);
+    });
+
+    // Switch to Series scope: still [simklId, rssId] until reordered there.
+    await user.click(screen.getByRole("button", { name: "Series" }));
+    expect(screen.getByRole("button", { name: "Series" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Move Simkl down in Series scope.
+    await user.click(screen.getAllByRole("button", { name: "Move down" })[0]);
+    await waitFor(() => {
+      expect(putBodies).toEqual([
+        { scope: "movie", source_ids: [rssId, simklId] },
+        { scope: "series", source_ids: [rssId, simklId] },
+      ]);
+    });
+  });
 });

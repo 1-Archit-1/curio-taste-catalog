@@ -12,6 +12,7 @@ from curio.api.schemas.catalogs import MediaType
 MAX_TMDB_ID = 2_147_483_647
 SourceKind = Literal["lb_diary_rss", "lb_profile_csv", "lb_list_csv", "simkl"]
 SourceRole = Literal["self", "taste", "candidates"]
+PriorityScope = Literal["movie", "series"]
 ImportItemKind = Literal["watched", "rating", "diary", "watchlist", "list"]
 ImportIssueStatus = Literal["pending", "resolved", "dismissed"]
 
@@ -38,9 +39,20 @@ class SourceOut(BaseModel):
     updated_at: datetime
 
 
+class SelfPrioritiesOut(BaseModel):
+    movie: list[UUID] = Field(default_factory=list)
+    series: list[UUID] = Field(default_factory=list)
+
+
 class SourceListResponse(BaseModel):
     sources: list[SourceOut]
     active_import_job_id: UUID | None = None
+    self_priorities: SelfPrioritiesOut = Field(default_factory=SelfPrioritiesOut)
+
+
+class SourcePriorityUpdateRequest(BaseModel):
+    scope: PriorityScope
+    source_ids: list[UUID]
 
 
 class SourcePreviewRequest(BaseModel):

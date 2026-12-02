@@ -14,10 +14,10 @@ import asyncio
 import difflib
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -46,6 +46,9 @@ HIGH_CONFIDENCE_THRESHOLD = 0.85
 MAX_CANDIDATE_MATCHES = 5
 MATCH_CONCURRENCY = 8
 IMPORT_ROLES = ("self", "taste", "candidates")
+PRIORITY_SCOPES = ("movie", "series")
+# Default live > static source precedence when a user has no explicit override for a scope.
+_DEFAULT_KIND_RANK = {"simkl": 0, "lb_diary_rss": 1, "lb_profile_csv": 2, "lb_list_csv": 3}
 # What `watch_history.source` says about a row, by the kind of source that wrote it.
 HISTORY_SOURCE_LABELS = {"simkl": "simkl"}
 HISTORY_SOURCE_LABEL_DEFAULT = "letterboxd"
@@ -286,42 +289,133 @@ def _history_rows(items: Sequence[SourceItem], *, source_label: str) -> list[dic
     ]
 
 
-async def resync_watch_history(session: AsyncSession, *, user_id: UUID) -> None:
-    """Make the user's source-written watch history match their current `self` sources.
-
-    Reads only stored `source_items`, so it needs no network. Call it whenever a source's items
-    or a user's role for a source change. It runs in three steps:
-
-    1. Delete rows owned by a source the user no longer has as `self`. That also lets another
-       source take over those titles in step 3.
-    2. Delete rows a `self` source owns whose title it no longer has (removals, un-rates).
-    3. Write each `self` source's titles, oldest subscription first. A source inserts titles with
-       no row yet and overwrites rows it owns; manual rows and rows owned by another source are
-       never touched.
-    """
-    sources = await sources_repo.list_user_self_sources(session, user_id=user_id)
-    source_ids = [source.id for source in sources]
-    await sources_repo.delete_watch_history_owned_outside(
-        session, user_id=user_id, keep_source_ids=source_ids
-    )
-    for source_id in source_ids:
-        await sources_repo.delete_stale_owned_watch_history(
-            session, user_id=user_id, source_id=source_id
+def order_self_sources_for_scope(
+    self_pairs: Sequence[tuple[Source, UserSource]],
+    priorities: Mapping[tuple[str, UUID], int],
+    scope: str,
+) -> list[Source]:
+    """Order `self` sources for `scope`: explicit priorities first, then default kind order."""
+    return [
+        source
+        for source, _ in sorted(
+            self_pairs,
+            key=lambda pair: (
+                priorities.get((scope, pair[0].id)) is None,
+                priorities.get((scope, pair[0].id), 0),
+                _DEFAULT_KIND_RANK.get(pair[0].kind, 99),
+                pair[1].created_at,
+                str(pair[0].id),
+            ),
         )
-    for source in sources:
+    ]
+
+
+async def resync_watch_history(session: AsyncSession, *, user_id: UUID) -> None:
+    """Reconcile the user's source-written watch history from their current `self` sources.
+
+    Reads only stored `source_items` and `user_source_priorities`, so it needs no network.
+    For each scope (`movie`, `series`), `self` sources are ordered by explicit user priority
+    (if set), then default kind rank (`simkl > lb_diary_rss > lb_profile_csv > lb_list_csv`),
+    then subscription age. Overlapping titles are merged cleanly:
+
+    - Primary owner (first source with the title) sets `source_id`, `source`, and `status`.
+    - Highest-priority non-null `rating` wins (so missing ratings are filled by lower sources).
+    - Latest non-null `watched_at` wins across all `self` sources that hold the title.
+
+    Manual rows (`source_id IS NULL`) are never touched or deleted.
+    """
+    self_pairs = await sources_repo.list_user_self_sources_with_meta(session, user_id=user_id)
+    priorities = await sources_repo.list_user_source_priorities(session, user_id=user_id)
+
+    per_source_rows: dict[UUID, dict[tuple[str, int], dict[str, object]]] = {}
+    for source, _ in self_pairs:
         items = await sources_repo.list_source_watch_signals(session, source_id=source.id)
         label = HISTORY_SOURCE_LABELS.get(source.kind, HISTORY_SOURCE_LABEL_DEFAULT)
-        await sources_repo.upsert_owned_watch_history(
-            session,
-            user_id=user_id,
-            source_id=source.id,
-            rows=_history_rows(items, source_label=label),
-        )
+        rows = _history_rows(items, source_label=label)
+        per_source_rows[source.id] = {
+            (cast(str, row["media_type"]), cast(int, row["tmdb_id"])): row for row in rows
+        }
+
+    merged_by_title: dict[tuple[str, int], dict[str, object]] = {}
+    for scope in PRIORITY_SCOPES:
+        ordered_sources = order_self_sources_for_scope(self_pairs, priorities, scope)
+        for source in ordered_sources:
+            for (media_type, tmdb_id), row in per_source_rows[source.id].items():
+                if media_type != scope:
+                    continue
+                key = (media_type, tmdb_id)
+                existing = merged_by_title.get(key)
+                if existing is None:
+                    merged_by_title[key] = {
+                        "media_type": media_type,
+                        "tmdb_id": tmdb_id,
+                        "status": row["status"],
+                        "rating": row["rating"],
+                        "watched_at": row["watched_at"],
+                        "source": row["source"],
+                        "source_id": source.id,
+                    }
+                    continue
+                if existing["rating"] is None and row["rating"] is not None:
+                    existing["rating"] = row["rating"]
+                candidate_watched_at = cast(datetime | None, row["watched_at"])
+                current_watched_at = cast(datetime | None, existing["watched_at"])
+                if candidate_watched_at is not None and (
+                    current_watched_at is None or candidate_watched_at > current_watched_at
+                ):
+                    existing["watched_at"] = candidate_watched_at
+
+    merged_rows = [merged_by_title[key] for key in sorted(merged_by_title)]
+    keep_titles = [(cast(str, row["media_type"]), cast(int, row["tmdb_id"])) for row in merged_rows]
+    await sources_repo.delete_non_manual_watch_history_except(
+        session, user_id=user_id, keep_titles=keep_titles
+    )
+    await sources_repo.upsert_merged_watch_history(session, user_id=user_id, rows=merged_rows)
 
 
 async def _resync_users(session: AsyncSession, user_ids: Iterable[UUID]) -> None:
     for user_id in sorted(set(user_ids), key=str):
         await resync_watch_history(session, user_id=user_id)
+
+
+async def get_self_source_priorities(
+    session: AsyncSession, *, user_id: UUID
+) -> dict[str, list[UUID]]:
+    """Return the effective ordered `self` source IDs for each scope (`movie`, `series`)."""
+    self_pairs = await sources_repo.list_user_self_sources_with_meta(session, user_id=user_id)
+    priorities = await sources_repo.list_user_source_priorities(session, user_id=user_id)
+    return {
+        scope: [s.id for s in order_self_sources_for_scope(self_pairs, priorities, scope)]
+        for scope in PRIORITY_SCOPES
+    }
+
+
+async def update_self_source_priorities(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    scope: str,
+    source_ids: Sequence[UUID],
+) -> dict[str, list[UUID]]:
+    """Persist an explicit `self` source priority order for `scope` and resync watch history."""
+    if scope not in PRIORITY_SCOPES:
+        raise InvalidSourceOperationError(f"Invalid priority scope: '{scope}'.")
+    self_pairs = await sources_repo.list_user_self_sources_with_meta(session, user_id=user_id)
+    current_self_ids = {s.id for s, _ in self_pairs}
+    if len(source_ids) != len(set(source_ids)):
+        raise InvalidSourceOperationError("Priority list cannot contain duplicate source IDs.")
+    if set(source_ids) != current_self_ids:
+        raise InvalidSourceOperationError(
+            "Priority list must include all and only your current 'self' sources."
+        )
+    await sources_repo.replace_user_source_priorities(
+        session,
+        user_id=user_id,
+        scope=scope,
+        ordered_source_ids=source_ids,
+    )
+    await resync_watch_history(session, user_id=user_id)
+    return await get_self_source_priorities(session, user_id=user_id)
 
 
 # --- Subscriptions ------------------------------------------------------------------------------
@@ -365,6 +459,10 @@ async def update_source_role(
     )
     if updated is None:
         raise SourceNotFoundError("Source not found.")
+    if role != "self":
+        await sources_repo.delete_user_source_priorities_for_source(
+            session, user_id=user_id, source_id=source_id
+        )
     # Becoming `self` writes history; leaving `self` removes what this source wrote.
     await resync_watch_history(session, user_id=user_id)
     return SourceSummary(source=source, user_source=updated)

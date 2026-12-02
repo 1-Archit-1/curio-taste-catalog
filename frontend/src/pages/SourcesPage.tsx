@@ -13,6 +13,9 @@ import styles from "./SourcesPage.module.css";
 
 type SourceOut = components["schemas"]["SourceOut"];
 type SourceRole = SourceOut["role"];
+type SelfPrioritiesOut = components["schemas"]["SelfPrioritiesOut"];
+type PriorityScope =
+  components["schemas"]["SourcePriorityUpdateRequest"]["scope"];
 type SourcePreviewResponse = components["schemas"]["SourcePreviewResponse"];
 type ImportIssueOut = components["schemas"]["ImportIssueOut"];
 type JobOut = components["schemas"]["JobOut"];
@@ -52,8 +55,27 @@ function looksLikeLetterboxdUrl(value: string): boolean {
   return trimmed.includes("letterboxd.com/");
 }
 
+function normalizePriorities(p: SelfPrioritiesOut | undefined): {
+  movie: string[];
+  series: string[];
+} {
+  return {
+    movie: p?.movie ?? [],
+    series: p?.series ?? [],
+  };
+}
+
 export function SourcesPage() {
   const [sources, setSources] = useState<SourceOut[]>([]);
+  const [selfPriorities, setSelfPriorities] = useState<{
+    movie: string[];
+    series: string[];
+  }>({
+    movie: [],
+    series: [],
+  });
+  const [priorityScope, setPriorityScope] = useState<PriorityScope>("movie");
+  const [savingPriority, setSavingPriority] = useState(false);
   const [issues, setIssues] = useState<ImportIssueOut[]>([]);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -96,6 +118,7 @@ export function SourcesPage() {
 
     if (sourcesRes.data) {
       setSources(sourcesRes.data.sources);
+      setSelfPriorities(normalizePriorities(sourcesRes.data.self_priorities));
       const activeImportId = sourcesRes.data.active_import_job_id;
       if (activeImportId) {
         setImportProgress((current) =>
@@ -217,6 +240,7 @@ export function SourcesPage() {
   }
 
   async function handleRoleChange(sourceId: string, role: SourceRole) {
+    const previousRole = sources.find((s) => s.id === sourceId)?.role;
     setBusySourceId(sourceId);
     setNotice(null);
     const { data, error } = await apiClient.PATCH("/api/sources/{source_id}", {
@@ -232,6 +256,9 @@ export function SourcesPage() {
       return;
     }
     setSources((prev) => prev.map((s) => (s.id === sourceId ? data : s)));
+    if (role === "self" || previousRole === "self") {
+      await loadAll();
+    }
   }
 
   async function handleRefresh(sourceId: string) {
@@ -274,6 +301,10 @@ export function SourcesPage() {
       return;
     }
     setSources((prev) => prev.filter((s) => s.id !== sourceId));
+    setSelfPriorities((prev) => ({
+      movie: prev.movie.filter((id) => id !== sourceId),
+      series: prev.series.filter((id) => id !== sourceId),
+    }));
     setNotice({ kind: "ok", text: "Source removed." });
   }
 
@@ -356,6 +387,47 @@ export function SourcesPage() {
       return;
     }
     await loadAll();
+  }
+
+  const selfSources = sources.filter((src) => src.role === "self");
+  const selfById = new Map(selfSources.map((src) => [src.id, src]));
+  const scopeOrderIds = selfPriorities[priorityScope].filter((id) =>
+    selfById.has(id),
+  );
+  const missingSelfIds = selfSources
+    .map((src) => src.id)
+    .filter((id) => !scopeOrderIds.includes(id));
+  const orderedSelfIds = [...scopeOrderIds, ...missingSelfIds];
+  const orderedSelfSources = orderedSelfIds
+    .map((id) => selfById.get(id))
+    .filter((src): src is SourceOut => src !== undefined);
+
+  async function handleMovePriority(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= orderedSelfIds.length) return;
+    const nextOrder = [...orderedSelfIds];
+    [nextOrder[index], nextOrder[target]] = [
+      nextOrder[target],
+      nextOrder[index],
+    ];
+    setSavingPriority(true);
+    setNotice(null);
+    const { data, error } = await apiClient.PUT("/api/sources/priority", {
+      body: { scope: priorityScope, source_ids: nextOrder },
+    });
+    setSavingPriority(false);
+    if (error || !data) {
+      setNotice({
+        kind: "err",
+        text: extractErrorDetail(
+          error,
+          "Failed to update watch history priority.",
+        ),
+      });
+      return;
+    }
+    setSources(data.sources);
+    setSelfPriorities(normalizePriorities(data.self_priorities));
   }
 
   const visibleSources = sources.filter((src) => src.kind !== "simkl");
@@ -571,6 +643,70 @@ export function SourcesPage() {
           </div>
         )}
       </section>
+
+      {selfSources.length >= 2 && (
+        <section className="card" aria-label="Watch History Priority">
+          <h2>Watch History Priority</h2>
+          <p className="subtitle">
+            When multiple self sources have the same title, higher priority wins
+            status and rating. Missing ratings are filled from lower sources,
+            and the latest watch date is kept.
+          </p>
+          <div className={styles.scopeTabs}>
+            <button
+              type="button"
+              className={priorityScope === "movie" ? "btn btn-primary" : "btn"}
+              aria-pressed={priorityScope === "movie"}
+              onClick={() => setPriorityScope("movie")}
+            >
+              Movies
+            </button>
+            <button
+              type="button"
+              className={priorityScope === "series" ? "btn btn-primary" : "btn"}
+              aria-pressed={priorityScope === "series"}
+              onClick={() => setPriorityScope("series")}
+            >
+              Series
+            </button>
+          </div>
+          <div>
+            {orderedSelfSources.map((src, idx) => (
+              <div key={src.id} className={styles.sourceRow}>
+                <div className={styles.sourceInfo}>
+                  <div className={styles.sourceTitleRow}>
+                    <span className={styles.rankBadge}>#{idx + 1}</span>
+                    <strong>{src.label}</strong>
+                    <span className={styles.kindBadge}>
+                      {KIND_LABELS[src.kind]}
+                    </span>
+                  </div>
+                </div>
+                <div className={styles.sourceActions}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={savingPriority || idx === 0}
+                    onClick={() => void handleMovePriority(idx, -1)}
+                  >
+                    Move up
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={
+                      savingPriority || idx === orderedSelfSources.length - 1
+                    }
+                    onClick={() => void handleMovePriority(idx, 1)}
+                  >
+                    Move down
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <h2>Import Issues ({pendingCount})</h2>

@@ -498,6 +498,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/priority": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Source Priority
+         * @description Reorder `self` sources for a media scope (`movie` or `series`) and resync watch history.
+         */
+        put: operations["update_source_priority_api_sources_priority_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{source_id}": {
         parameters: {
             query?: never;
@@ -940,6 +960,13 @@ export interface components {
             /** Trigger */
             trigger: string;
         };
+        /** SelfPrioritiesOut */
+        SelfPrioritiesOut: {
+            /** Movie */
+            movie?: string[];
+            /** Series */
+            series?: string[];
+        };
         /** SettingsResponse */
         SettingsResponse: {
             /** Addon Manifest Url */
@@ -1039,6 +1066,7 @@ export interface components {
         SourceListResponse: {
             /** Active Import Job Id */
             active_import_job_id?: string | null;
+            self_priorities?: components["schemas"]["SelfPrioritiesOut"];
             /** Sources */
             sources: components["schemas"]["SourceOut"][];
         };
@@ -1117,6 +1145,16 @@ export interface components {
             url: string;
             /** Username */
             username: string;
+        };
+        /** SourcePriorityUpdateRequest */
+        SourcePriorityUpdateRequest: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "movie" | "series";
+            /** Source Ids */
+            source_ids: string[];
         };
         /** SourceUpdateRequest */
         SourceUpdateRequest: {
@@ -2090,6 +2128,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourcePreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_source_priority_api_sources_priority_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourcePriorityUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceListResponse"];
                 };
             };
             /** @description Validation Error */
