@@ -419,3 +419,66 @@ async def test_a_job_without_a_usable_upload_id_is_a_permanent_failure(
     stored = await _job(audit_session_factory, uid, str(job.id))
     assert (stored.status, stored.attempts) == ("failed", 1)
     assert stored.last_error == "The import job has no upload. Upload the file again."
+
+
+async def test_reclaim_past_max_attempts_deletes_the_orphaned_upload(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: SessionFactory,
+    migrated_database_url: str,
+    keypair: Keypair,
+    make_committed_user: MakeUser,
+):
+    user = await make_committed_user("lbjob_reclaim_max_user")
+    uid = user.user.id
+    await save_committed_tmdb_key(audit_session_factory, user_id=uid, keypair=keypair)
+    await login(committed_client, user.login_token)
+    queued = (await _upload(committed_client, build_fixture_zip())).json()
+    await _set_max_attempts(audit_session_factory, queued["id"], 1)
+
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(s, worker_id="dead-worker", lease_seconds=30)
+        assert claimed is not None and claimed.job.id == UUID(queued["id"])
+        await jobs_repo.create_run(
+            s,
+            user_id=uid,
+            job_id=claimed.job.id,
+            preset_id=None,
+            attempt=1,
+            pipeline="lb_import",
+            trigger="manual",
+        )
+        await s.execute(
+            text("UPDATE jobs SET lease_expires_at = now() - interval '1 second' WHERE id = :id"),
+            {"id": queued["id"]},
+        )
+        await s.commit()
+
+    assert await _work(audit_session_factory, migrated_database_url, keypair, worker_id="w2")
+
+    job = await _job(audit_session_factory, uid, queued["id"])
+    assert job.status == "failed"
+    assert job.last_error == jobs_service.LEASE_LOST_MESSAGE
+    assert await _upload_count(audit_session_factory, uid) == 0
+
+
+async def test_database_rejects_concurrent_active_lb_import_for_the_same_user(
+    audit_session_factory: SessionFactory,
+    keypair: Keypair,
+    make_committed_user: MakeUser,
+):
+    user = await make_committed_user("lbjob_db_dup_user")
+    uid = user.user.id
+    await save_committed_tmdb_key(audit_session_factory, user_id=uid, keypair=keypair)
+
+    async with audit_session_factory() as s:
+        await jobs_service.enqueue_job(s, user_id=uid, job_kind="lb_import", payload={})
+        await s.commit()
+
+    async with audit_session_factory() as s:
+        with pytest.raises(jobs_service.DuplicateJobError, match="import is already in progress"):
+            await jobs_service.enqueue_job(s, user_id=uid, job_kind="lb_import", payload={})
+
+    async with audit_session_factory() as s:
+        await s.execute(text("UPDATE jobs SET status = 'succeeded' WHERE user_id = :u"), {"u": uid})
+        await jobs_service.enqueue_job(s, user_id=uid, job_kind="lb_import", payload={})
+        await s.commit()

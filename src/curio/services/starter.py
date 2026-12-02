@@ -92,9 +92,6 @@ async def run_starter_pipeline(
             for item in items:
                 pool.setdefault((item.media_type, item.tmdb_id), item)
 
-    # Persist hydrated media_items before filtering/saving so TMDB work isn't lost on later errors.
-    await session.commit()
-
     await emit_step(
         "filter_sort",
         f"Filtering and ranking {len(pool)} hydrated candidates",
@@ -129,7 +126,6 @@ async def run_starter_pipeline(
         preset_id=preset.id,
         items=[(item.media_type, item.tmdb_id) for item in top_candidates],
     )
-    await session.commit()
 
     await emit_step(
         "saved",

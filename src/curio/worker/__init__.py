@@ -6,6 +6,7 @@ import logging
 import os
 import socket
 import time
+from uuid import uuid4
 
 import psycopg
 from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
@@ -30,12 +31,17 @@ _DATABASE_ERRORS = (
 )
 
 
+def _build_worker_id() -> str:
+    """Return a worker identifier unique across hosts, PIDs, and restarts."""
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex[:8]}"
+
+
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     """Poll and process queued jobs until `stop` is set."""
     engine = create_engine(settings)
     session_factory = create_session_factory(engine)
     rate_limiter = media_service.build_rate_limiter(settings)
-    worker_id = f"{socket.gethostname()}:{os.getpid()}"
+    worker_id = _build_worker_id()
     poll_timeout = min(settings.worker_heartbeat_seconds, 1.0)
     last_heartbeat = 0.0
     try:

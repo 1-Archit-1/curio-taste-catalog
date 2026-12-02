@@ -234,21 +234,3 @@ async def set_key_paused(
         )
     )
     await session.execute(stmt)
-
-
-async def list_paused_keys(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-) -> list[tuple[str, str]]:
-    """Return `(key_type, paused_reason)` for all paused keys belonging to `user_id`."""
-    stmt = (
-        select(UserApiKey.key_type, UserApiKey.paused_reason)
-        .where(
-            UserApiKey.user_id == user_id,
-            UserApiKey.paused_reason.is_not(None),
-        )
-        .order_by(UserApiKey.key_type)
-    )
-    rows = (await session.execute(stmt)).all()
-    return [(row.key_type, row.paused_reason) for row in rows if row.paused_reason is not None]

@@ -144,7 +144,7 @@ async def _build_settings_response(
         llm_provider=KeyType(user.llm_provider),
         supported_llm_providers=list(LLM_PROVIDERS),
         monthly_token_budget=user.monthly_token_budget,
-        jobs_paused_reason=user.jobs_paused_reason,
+        jobs_paused_reason=keys_service.format_jobs_paused_reason(metadata),
         keys=keys_payload,
     )
 

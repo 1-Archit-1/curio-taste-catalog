@@ -761,16 +761,13 @@ async def import_export_archive(
     )
 
 
-async def discard_upload(
-    session_factory: async_sessionmaker[AsyncSession],
-    *,
-    user_id: UUID,
-    upload_id: UUID,
-) -> None:
-    """Delete an uploaded ZIP on its own session, whatever happened to the job's session."""
-    async with session_factory() as session:
-        await sources_repo.delete_upload(session, user_id=user_id, upload_id=upload_id)
-        await session.commit()
+async def discard_upload_for_job(session: AsyncSession, job: Job) -> None:
+    """Delete an import job's uploaded ZIP on `session` without committing."""
+    try:
+        upload_id, _ = lb_import_job_input(job)
+    except ImportJobInputError:
+        return
+    await sources_repo.delete_upload(session, user_id=job.user_id, upload_id=upload_id)
 
 
 def lb_import_job_input(job: Job) -> tuple[UUID, str]:
@@ -797,8 +794,8 @@ async def run_lb_import_job(
 ) -> None:
     """Handler for `lb_import` jobs: parse the stored ZIP, match it, and replace the sources.
 
-    The upload is deleted together with the import's writes. When the job fails for good, the
-    caller (`services.jobs`) discards it with `discard_upload`.
+    The upload is deleted together with the import's writes. When the job fails for good,
+    `services.jobs` discards it with `discard_upload_for_job`.
     """
     upload_id, role = lb_import_job_input(job)
     upload = await sources_repo.get_upload(session, user_id=job.user_id, upload_id=upload_id)

@@ -163,6 +163,21 @@ async def extend_job_lease(
     return _updated(await session.execute(stmt))
 
 
+async def is_job_owned(
+    session: AsyncSession,
+    *,
+    job_id: UUID,
+    worker_id: str,
+) -> bool:
+    """Whether `worker_id` still owns the running job."""
+    stmt = select(
+        select(Job.id)
+        .where(Job.id == job_id, Job.status == "running", Job.claimed_by == worker_id)
+        .exists()
+    )
+    return bool(await session.scalar(stmt))
+
+
 async def get_run_for_job(
     session: AsyncSession,
     *,
@@ -443,6 +458,26 @@ async def resume_user_jobs_for_key(
             updated_at=func.now(),
         )
         .returning(Job.id)
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def cancel_paused_jobs_for_key(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    key_type: str,
+) -> list[Job]:
+    """Cancel paused jobs for `user_id` that were paused on `key_type`."""
+    stmt = (
+        update(Job)
+        .where(
+            Job.user_id == user_id,
+            Job.status == "paused",
+            Job.paused_key_type == key_type,
+        )
+        .values(status="cancelled", finished_at=func.now(), updated_at=func.now())
+        .returning(Job)
     )
     return list((await session.execute(stmt)).scalars().all())
 

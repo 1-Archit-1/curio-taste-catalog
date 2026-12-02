@@ -61,6 +61,14 @@ class Job(Base):
             ),
         ),
         Index(
+            "uq_jobs_active_lb_import",
+            "user_id",
+            unique=True,
+            postgresql_where=text(
+                "job_kind = 'lb_import' AND status IN ('queued', 'running', 'paused')"
+            ),
+        ),
+        Index(
             "idx_jobs_claimable",
             "run_at",
             "created_at",
@@ -151,7 +159,6 @@ class Run(Base):
             ondelete="CASCADE",
             name="fk_runs_preset",
         ),
-        Index("idx_runs_user_started", "user_id", desc("started_at")),
         Index("idx_runs_job_started", "job_id", desc("started_at")),
     )
 
@@ -189,10 +196,7 @@ class RunEvent(Base):
     """Structured step-by-step progress event emitted during a run."""
 
     __tablename__ = "run_events"
-    __table_args__ = (
-        Index("idx_run_events_run_id", "run_id", "id"),
-        Index("idx_run_events_user_id", "user_id"),
-    )
+    __table_args__ = (Index("idx_run_events_run_id", "run_id", "id"),)
 
     id: Mapped[int] = mapped_column(
         BigInteger,

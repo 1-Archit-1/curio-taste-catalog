@@ -346,3 +346,49 @@ async def test_key_rotation_re_encrypts_simkl_tokens_too(
     assert new.decrypt(connection.refresh_token_ciphertext) == REFRESH
     assert new.decrypt(revocation.refresh_token_ciphertext) == REFRESH
     assert [(a.key_type, a.reason) for a in audit] == [("simkl", "rotation")] * 2
+
+
+async def test_reclaim_past_max_attempts_deletes_the_orphaned_revocation(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: SessionFactory,
+    migrated_database_url: str,
+    keypair: Keypair,
+    make_committed_user: MakeUser,
+    simkl: SimklMock,
+):
+    from curio.repositories import jobs as jobs_repo
+    from curio.services import jobs as jobs_service
+
+    user = await make_committed_user("simkl_revoke_reclaim_max_user")
+    uid = user.user.id
+    await login(committed_client, user.login_token)
+    await seed_connection(audit_session_factory, keypair, uid)
+    assert (await committed_client.delete("/api/simkl/connection")).status_code == 200
+    (job,) = await _jobs(audit_session_factory, uid, "simkl_revoke")
+    assert len(await _revocations(audit_session_factory, uid)) == 1
+
+    async with audit_session_factory() as s:
+        await s.execute(text("UPDATE jobs SET max_attempts = 1 WHERE id = :id"), {"id": job.id})
+        claimed = await jobs_repo.claim_next_job(s, worker_id="dead-worker", lease_seconds=30)
+        assert claimed is not None and claimed.job.id == job.id
+        await jobs_repo.create_run(
+            s,
+            user_id=uid,
+            job_id=job.id,
+            preset_id=None,
+            attempt=1,
+            pipeline="simkl_revoke",
+            trigger="manual",
+        )
+        await s.execute(
+            text("UPDATE jobs SET lease_expires_at = now() - interval '1 second' WHERE id = :id"),
+            {"id": job.id},
+        )
+        await s.commit()
+
+    assert await run_worker(audit_session_factory, migrated_database_url, keypair)
+    (final,) = await _jobs(audit_session_factory, uid, "simkl_revoke")
+    assert final.status == "failed"
+    assert final.last_error == jobs_service.LEASE_LOST_MESSAGE
+    assert await _revocations(audit_session_factory, uid) == []
+    assert simkl.revoke.call_count == 0

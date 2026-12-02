@@ -388,9 +388,7 @@ async def test_starter_pipeline_populates_movie_and_series_presets(
                 assert secret_tmdb_key not in json.dumps(ev.payload or {})
 
 
-@pytest.mark.parametrize("status_code", [401, 429])
-async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_update(
-    status_code: int,
+async def test_tmdb_auth_pauses_only_user_jobs_and_resumes_on_key_update(
     client: httpx.AsyncClient,
     audit_session_factory: async_sessionmaker[AsyncSession],
     make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
@@ -401,8 +399,8 @@ async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_
     import respx
 
     assert isinstance(respx_mock, respx.MockRouter)
-    user_a = await make_committed_user(f"pause_user_a_{status_code}")
-    user_b = await make_committed_user(f"pause_user_b_{status_code}")
+    user_a = await make_committed_user("pause_user_a_401")
+    user_b = await make_committed_user("pause_user_b_401")
 
     await _save_committed_tmdb_key(audit_session_factory, user_id=user_a.user.id, keypair=keypair)
     await _save_committed_tmdb_key(audit_session_factory, user_id=user_b.user.id, keypair=keypair)
@@ -417,8 +415,8 @@ async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_
         s.add(
             MediaItem(
                 media_type="movie",
-                tmdb_id=300 + status_code,
-                imdb_id=f"tt0003{status_code}",
+                tmdb_id=701,
+                imdb_id="tt0003401",
                 name="Seed",
                 rating=8.0,
             )
@@ -428,7 +426,7 @@ async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_
             WatchHistory(
                 user_id=user_a.user.id,
                 media_type="movie",
-                tmdb_id=300 + status_code,
+                tmdb_id=701,
                 status="watched",
                 rating=8,
             )
@@ -441,8 +439,8 @@ async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_
         )
         await s.commit()
 
-    respx_mock.get(f"{TMDB_BASE_URL}/movie/{300 + status_code}/recommendations").mock(
-        return_value=httpx.Response(status_code, json={"status_message": "error"})
+    respx_mock.get(f"{TMDB_BASE_URL}/movie/701/recommendations").mock(
+        return_value=httpx.Response(401, json={"status_message": "error"})
     )
 
     settings = _worker_settings(migrated_database_url, keypair)
@@ -460,11 +458,12 @@ async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_
         assert db_job_a.paused_reason
         assert db_job_b is not None and db_job_b.status == "queued"
 
-    # Settings API shows paused_reason on tmdb key
+    # Settings API shows paused_reason on tmdb key and derived jobs_paused_reason
     await _login_client(client, user_a.login_token)
     settings_resp = await client.get("/api/settings")
     assert settings_resp.status_code == 200
     assert settings_resp.json()["keys"]["tmdb"]["paused_reason"] is not None
+    assert settings_resp.json()["jobs_paused_reason"] is not None
 
     # Updating TMDB key via API (mocking validation) resumes paused jobs
     respx_mock.get(f"{TMDB_BASE_URL}/configuration").mock(
@@ -481,6 +480,64 @@ async def test_tmdb_auth_and_rate_limit_pause_only_user_jobs_and_resumes_on_key_
     assert status_resp.status_code == 200
     assert status_resp.json()["job"]["status"] == "queued"
     assert status_resp.json()["job"]["paused_reason"] is None
+
+
+async def test_tmdb_rate_limit_retries_without_pausing_key_or_jobs(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provisioned, _, job1 = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "rate_limit_429_user"
+    )
+    assert job1 is not None
+    user_id = provisioned.user.id
+    async with audit_session_factory() as s:
+        preset2 = await catalogs_service.create_preset(
+            s, user_id=user_id, name="Second Preset", media_type="movie"
+        )
+        job2 = await jobs_service.enqueue_regenerate_job(s, user_id=user_id, preset_id=preset2.id)
+        await s.commit()
+
+    async def behaviour(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
+        if call == 1:
+            raise TmdbRateLimitError("TMDB rate limit persisted after retries", 429)
+
+    _stub_starter(monkeypatch, behaviour)
+    settings = _worker_settings(migrated_database_url, keypair)
+    limiter = RateLimiter(1000)
+
+    assert await jobs_service.process_one_job(
+        audit_session_factory, settings=settings, rate_limiter=limiter, worker_id="w1"
+    )
+
+    async with audit_session_factory() as s:
+        db_job1 = await jobs_repo.get_job(s, user_id=user_id, job_id=job1.id)
+        db_job2 = await jobs_repo.get_job(s, user_id=user_id, job_id=job2.id)
+        metadata = await keys_service.list_user_key_metadata(s, user_id=user_id)
+    assert db_job1 is not None
+    assert (db_job1.status, db_job1.attempts, db_job1.paused_key_type) == ("queued", 1, None)
+    assert db_job1.run_at > datetime.now(UTC)
+    assert "429" in (db_job1.last_error or "") or "rate limit" in (db_job1.last_error or "").lower()
+    assert metadata[KeyType.TMDB].paused_reason is None
+    assert db_job2 is not None and db_job2.status == "queued"
+
+    # Subsequent jobs are not blocked by a paused key and can still be processed.
+    await _login_client(committed_client, provisioned.login_token)
+    settings_resp = await committed_client.get("/api/settings")
+    assert settings_resp.status_code == 200
+    assert settings_resp.json()["jobs_paused_reason"] is None
+    assert settings_resp.json()["keys"]["tmdb"]["paused_reason"] is None
+
+    assert await jobs_service.process_one_job(
+        audit_session_factory, settings=settings, rate_limiter=limiter, worker_id="w1"
+    )
+    async with audit_session_factory() as s:
+        db_job2_after = await jobs_repo.get_job(s, user_id=user_id, job_id=job2.id)
+    assert db_job2_after is not None and db_job2_after.status == "succeeded"
 
 
 async def test_sse_streams_step_and_terminal_status_via_notify(
@@ -763,7 +820,6 @@ async def _stored_text_for_user(
         "SELECT row_to_json(t)::text FROM runs t WHERE user_id = :u",
         "SELECT row_to_json(t)::text FROM run_events t WHERE user_id = :u",
         "SELECT paused_reason FROM user_api_keys WHERE user_id = :u",
-        "SELECT jobs_paused_reason FROM users WHERE id = :u",
     ]
     parts: list[str] = []
     async with session_factory() as s:
@@ -836,9 +892,7 @@ async def test_failed_attempt_is_retried_as_a_new_run(
     assert {e.run_id for e in status_events} == {latest.id}
 
 
-@pytest.mark.parametrize("error_type", [TmdbAuthError, TmdbRateLimitError])
 async def test_key_pause_does_not_consume_an_attempt_and_rerun_succeeds(
-    error_type: type[Exception],
     audit_session_factory: async_sessionmaker[AsyncSession],
     make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
     migrated_database_url: str,
@@ -846,14 +900,14 @@ async def test_key_pause_does_not_consume_an_attempt_and_rerun_succeeds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provisioned, _, job = await _seed_job(
-        audit_session_factory, make_committed_user, keypair, f"pause_rerun_{error_type.__name__}"
+        audit_session_factory, make_committed_user, keypair, "pause_rerun_TmdbAuthError"
     )
     assert job is not None
     user_id = provisioned.user.id
 
     async def behaviour(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
         if call == 1:
-            raise error_type("TMDB said no", 401)
+            raise TmdbAuthError("TMDB said no", 401)
 
     _stub_starter(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
@@ -1176,12 +1230,20 @@ async def test_fenced_pause_after_reclaim_leaves_the_new_owner_running(
     keypair: Keypair,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A's 401 arrives after B owns the job: the key is paused, B's job is not."""
+    """A's 401 arrives after B owns the job: neither the key nor B's job nor queued jobs pause."""
     provisioned, _, job = await _seed_job(
         audit_session_factory, make_committed_user, keypair, "fenced_pause_user"
     )
     assert job is not None
     user_id = provisioned.user.id
+    async with audit_session_factory() as s:
+        other_preset = await catalogs_service.create_preset(
+            s, user_id=user_id, name="Other Preset", media_type="series"
+        )
+        other_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=other_preset.id
+        )
+        await s.commit()
     a_started = asyncio.Event()
     release_a = asyncio.Event()
 
@@ -1215,8 +1277,429 @@ async def test_fenced_pause_after_reclaim_leaves_the_new_owner_running(
 
     async with audit_session_factory() as s:
         current = await jobs_repo.get_job(s, user_id=user_id, job_id=job.id)
+        queued_other = await jobs_repo.get_job(s, user_id=user_id, job_id=other_job.id)
+        metadata = await keys_service.list_user_key_metadata(s, user_id=user_id)
     assert current is not None
     assert (current.status, current.claimed_by, current.attempts) == ("running", "B", 2)
+    assert queued_other is not None and queued_other.status == "queued"
+    assert metadata[KeyType.TMDB].paused_reason is None
+
+
+async def test_fenced_worker_cannot_commit_starter_candidates(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    respx_mock: object,
+) -> None:
+    """Real starter handler: worker A loses lease before saving and cannot commit candidates."""
+    import respx
+
+    assert isinstance(respx_mock, respx.MockRouter)
+    provisioned, preset_id, job = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "fenced_starter_real_user"
+    )
+    assert job is not None
+    user_id = provisioned.user.id
+    async with audit_session_factory() as s:
+        s.add(MediaItem(media_type="movie", tmdb_id=810, imdb_id="tt0000810", name="Seed"))
+        await s.flush()
+        s.add(
+            WatchHistory(
+                user_id=user_id, media_type="movie", tmdb_id=810, status="watched", rating=9.0
+            )
+        )
+        await s.commit()
+
+    a_fetching = asyncio.Event()
+    release_a = asyncio.Event()
+
+    async def recs_side_effect(request: httpx.Request) -> httpx.Response:
+        if not a_fetching.is_set():
+            a_fetching.set()
+            await release_a.wait()
+            return httpx.Response(200, json={"results": [{"id": 811, "title": "Worker A Pick"}]})
+        return httpx.Response(200, json={"results": [{"id": 812, "title": "Worker B Pick"}]})
+
+    respx_mock.get(f"{TMDB_BASE_URL}/movie/810/recommendations").mock(side_effect=recs_side_effect)
+    respx_mock.get(f"{TMDB_BASE_URL}/movie/811").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": 811,
+                "title": "Worker A Pick",
+                "overview": "A",
+                "release_date": "2022-01-01",
+                "vote_average": 8.0,
+                "vote_count": 500,
+                "poster_path": "/a.jpg",
+                "genres": [],
+                "external_ids": {"imdb_id": "tt0000811"},
+                "keywords": {"keywords": []},
+                "credits": {"cast": [], "crew": []},
+            },
+        )
+    )
+    respx_mock.get(f"{TMDB_BASE_URL}/movie/812").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": 812,
+                "title": "Worker B Pick",
+                "overview": "B",
+                "release_date": "2022-01-01",
+                "vote_average": 8.5,
+                "vote_count": 700,
+                "poster_path": "/b.jpg",
+                "genres": [],
+                "external_ids": {"imdb_id": "tt0000812"},
+                "keywords": {"keywords": []},
+                "credits": {"cast": [], "crew": []},
+            },
+        )
+    )
+
+    settings = _worker_settings(migrated_database_url, keypair)
+    limiter = RateLimiter(1000)
+    task_a = asyncio.create_task(
+        jobs_service.process_one_job(
+            audit_session_factory, settings=settings, rate_limiter=limiter, worker_id="A"
+        )
+    )
+    async with asyncio.timeout(10):
+        await a_fetching.wait()
+    await _expire_lease(audit_session_factory, job.id)
+    assert await jobs_service.process_one_job(
+        audit_session_factory, settings=settings, rate_limiter=limiter, worker_id="B"
+    )
+    release_a.set()
+    async with asyncio.timeout(10):
+        assert await task_a
+
+    async with audit_session_factory() as s:
+        candidates = list(
+            await s.scalars(select(CatalogCandidate).where(CatalogCandidate.preset_id == preset_id))
+        )
+        final = await jobs_repo.get_job(s, user_id=user_id, job_id=job.id)
+    assert [c.tmdb_id for c in candidates] == [812]
+    assert final is not None and (final.status, final.claimed_by) == ("succeeded", "B")
+
+
+async def test_fenced_worker_emit_step_raises_lease_lost_and_writes_no_event(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provisioned, _, job = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "fenced_emit_step_user"
+    )
+    assert job is not None
+    user_id = provisioned.user.id
+    a_started = asyncio.Event()
+    release_a = asyncio.Event()
+    saw_lease_lost = False
+
+    async def behaviour(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
+        nonlocal saw_lease_lost
+        a_started.set()
+        await release_a.wait()
+        try:
+            await emit_step("late", "should not be written", None)
+        except jobs_service.LeaseLostError:
+            saw_lease_lost = True
+            raise
+
+    _stub_starter(monkeypatch, behaviour)
+    settings = _worker_settings(migrated_database_url, keypair)
+    task_a = asyncio.create_task(
+        jobs_service.process_one_job(
+            audit_session_factory, settings=settings, rate_limiter=RateLimiter(1000), worker_id="A"
+        )
+    )
+    async with asyncio.timeout(10):
+        await a_started.wait()
+    await _expire_lease(audit_session_factory, job.id)
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(s, worker_id="B", lease_seconds=60)
+        assert claimed is not None and claimed.reclaimed
+        await s.commit()
+    release_a.set()
+    async with asyncio.timeout(10):
+        assert await task_a
+
+    assert saw_lease_lost is True
+    async with audit_session_factory() as s:
+        current = await jobs_repo.get_job(s, user_id=user_id, job_id=job.id)
+        events = await jobs_repo.list_run_events_for_job(s, user_id=user_id, job_id=job.id)
+    assert current is not None and (current.status, current.claimed_by) == ("running", "B")
+    assert all(ev.step != "late" for ev in events)
+
+
+async def test_fenced_worker_cannot_discard_active_lb_import_upload(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from curio.clients.letterboxd import LetterboxdError
+    from curio.db.models.sources import SourceUpload
+    from curio.services import sources as sources_service
+
+    provisioned = await make_committed_user("fenced_lb_upload_user")
+    uid = provisioned.user.id
+    await _save_committed_tmdb_key(audit_session_factory, user_id=uid, keypair=keypair)
+    await _login_client(committed_client, provisioned.login_token)
+    resp = await committed_client.post(
+        "/api/sources/import-zip",
+        files={"file": ("export.zip", b"PK\x03\x04", "application/zip")},
+        data={"role": "self"},
+    )
+    assert resp.status_code == 202
+    job_id = UUID(resp.json()["id"])
+
+    a_started = asyncio.Event()
+    release_a = asyncio.Event()
+
+    async def fake_import(*args: object, **kwargs: object) -> None:
+        a_started.set()
+        await release_a.wait()
+        raise LetterboxdError("bad archive")
+
+    monkeypatch.setattr(sources_service, "run_lb_import_job", fake_import)
+    settings = _worker_settings(migrated_database_url, keypair)
+    task_a = asyncio.create_task(
+        jobs_service.process_one_job(
+            audit_session_factory, settings=settings, rate_limiter=RateLimiter(1000), worker_id="A"
+        )
+    )
+    async with asyncio.timeout(10):
+        await a_started.wait()
+    await _expire_lease(audit_session_factory, job_id)
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(s, worker_id="B", lease_seconds=60)
+        assert claimed is not None and claimed.reclaimed
+        await s.commit()
+    release_a.set()
+    async with asyncio.timeout(10):
+        assert await task_a
+
+    async with audit_session_factory() as s:
+        upload_count = int(
+            await s.scalar(
+                select(func.count()).select_from(SourceUpload).where(SourceUpload.user_id == uid)
+            )
+            or 0
+        )
+        current = await jobs_repo.get_job(s, user_id=uid, job_id=job_id)
+    assert upload_count == 1
+    assert current is not None and (current.status, current.claimed_by) == ("running", "B")
+
+
+async def test_fenced_worker_cannot_discard_active_simkl_revoke_row(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from curio.clients.simkl import SimklConfigError
+    from curio.db.models.simkl import SimklRevocation
+    from curio.repositories import simkl as simkl_repo
+    from curio.services import simkl_sync
+
+    provisioned = await make_committed_user("fenced_simkl_revoke_user")
+    uid = provisioned.user.id
+    async with audit_session_factory() as s:
+        revocation = await simkl_repo.create_revocation(
+            s,
+            user_id=uid,
+            refresh_token_ciphertext=KeyEncryptor(keypair.public_key).encrypt("rt_secret"),
+        )
+        job = await jobs_service.enqueue_job(
+            s,
+            user_id=uid,
+            job_kind="simkl_revoke",
+            payload={"revocation_id": str(revocation.id)},
+        )
+        await s.commit()
+
+    a_started = asyncio.Event()
+    release_a = asyncio.Event()
+
+    async def fake_revoke(*args: object, **kwargs: object) -> None:
+        a_started.set()
+        await release_a.wait()
+        raise SimklConfigError("bad secret")
+
+    monkeypatch.setattr(simkl_sync, "run_revoke_job", fake_revoke)
+    settings = _worker_settings(migrated_database_url, keypair)
+    task_a = asyncio.create_task(
+        jobs_service.process_one_job(
+            audit_session_factory, settings=settings, rate_limiter=RateLimiter(1000), worker_id="A"
+        )
+    )
+    async with asyncio.timeout(10):
+        await a_started.wait()
+    await _expire_lease(audit_session_factory, job.id)
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(s, worker_id="B", lease_seconds=60)
+        assert claimed is not None and claimed.reclaimed
+        await s.commit()
+    release_a.set()
+    async with asyncio.timeout(10):
+        assert await task_a
+
+    async with audit_session_factory() as s:
+        rows = list(await s.scalars(select(SimklRevocation).where(SimklRevocation.user_id == uid)))
+        current = await jobs_repo.get_job(s, user_id=uid, job_id=job.id)
+    assert len(rows) == 1
+    assert current is not None and (current.status, current.claimed_by) == ("running", "B")
+
+
+async def test_fenced_worker_cannot_overwrite_simkl_connection_error(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from curio.clients.simkl import SimklAuthError
+    from curio.repositories import simkl as simkl_repo
+    from curio.repositories import sources as sources_repo
+    from curio.services import simkl_sync
+    from tests.integration.simkl_support import seed_connection
+
+    provisioned = await make_committed_user("fenced_simkl_sync_user")
+    uid = provisioned.user.id
+    source_id = await seed_connection(audit_session_factory, keypair, uid)
+    async with audit_session_factory() as s:
+        job = await jobs_service.enqueue_job(s, user_id=uid, job_kind="simkl_sync")
+        await s.commit()
+
+    a_started = asyncio.Event()
+    release_a = asyncio.Event()
+
+    async def fake_sync(*args: object, **kwargs: object) -> None:
+        a_started.set()
+        await release_a.wait()
+        raise SimklAuthError("late auth failure")
+
+    monkeypatch.setattr(simkl_sync, "run_sync_job", fake_sync)
+    settings = _worker_settings(migrated_database_url, keypair)
+    task_a = asyncio.create_task(
+        jobs_service.process_one_job(
+            audit_session_factory, settings=settings, rate_limiter=RateLimiter(1000), worker_id="A"
+        )
+    )
+    async with asyncio.timeout(10):
+        await a_started.wait()
+    await _expire_lease(audit_session_factory, job.id)
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(s, worker_id="B", lease_seconds=60)
+        assert claimed is not None and claimed.reclaimed
+        await s.commit()
+    release_a.set()
+    async with asyncio.timeout(10):
+        assert await task_a
+
+    async with audit_session_factory() as s:
+        connection = await simkl_repo.get_connection(s, user_id=uid)
+        source = await sources_repo.get_source_by_id(s, source_id)
+        current = await jobs_repo.get_job(s, user_id=uid, job_id=job.id)
+    assert connection is not None
+    assert connection.last_error is None
+    assert connection.needs_reconnect is False
+    assert source is not None and source.last_error is None
+    assert current is not None and (current.status, current.claimed_by) == ("running", "B")
+
+
+async def test_deleting_paused_key_clears_reason_cancels_paused_jobs_and_deletes_uploads(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    keypair: Keypair,
+) -> None:
+    from curio.db.models.sources import SourceUpload
+
+    provisioned, preset_id, regen_job = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "delete_paused_key_user"
+    )
+    assert regen_job is not None
+    uid = provisioned.user.id
+    async with audit_session_factory() as s:
+        import_job = await jobs_service.enqueue_lb_import_job(
+            s, user_id=uid, filename="export.zip", data=b"PK\x03\x04", role="self"
+        )
+        await keys_service.pause_key_and_jobs(
+            s, user_id=uid, key_type=KeyType.TMDB, reason="TMDB rejected the API key"
+        )
+        await s.commit()
+
+    await _login_client(committed_client, provisioned.login_token)
+    before = await committed_client.get("/api/settings")
+    assert before.status_code == 200
+    assert before.json()["jobs_paused_reason"] == "tmdb: TMDB rejected the API key"
+
+    deleted = await committed_client.delete("/api/settings/keys/tmdb")
+    assert deleted.status_code == 200 and deleted.json() == {"deleted": True}
+
+    after = await committed_client.get("/api/settings")
+    assert after.status_code == 200
+    assert after.json()["jobs_paused_reason"] is None
+    assert after.json()["keys"]["tmdb"]["configured"] is False
+
+    async with audit_session_factory() as s:
+        regen_after = await jobs_repo.get_job(s, user_id=uid, job_id=regen_job.id)
+        import_after = await jobs_repo.get_job(s, user_id=uid, job_id=import_job.id)
+        upload_count = int(
+            await s.scalar(
+                select(func.count()).select_from(SourceUpload).where(SourceUpload.user_id == uid)
+            )
+            or 0
+        )
+    assert regen_after is not None and regen_after.status == "cancelled"
+    assert regen_after.finished_at is not None
+    assert import_after is not None and import_after.status == "cancelled"
+    assert import_after.finished_at is not None
+    assert upload_count == 0
+
+
+async def test_key_not_found_error_never_includes_user_id(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    keypair: Keypair,
+) -> None:
+    provisioned = await make_committed_user("no_uuid_in_key_error_user")
+    uid = provisioned.user.id
+    missing_uid = uuid4()
+
+    async with audit_session_factory() as s:
+        with pytest.raises(KeyNotFoundError) as api_key_exc:
+            await keys_service.get_user_api_key(
+                s,
+                audit_session_factory=audit_session_factory,
+                user_id=uid,
+                key_type=KeyType.TMDB,
+                job_id=None,
+                reason="test",
+                private_key=keypair.private_key,
+            )
+        assert str(uid) not in str(api_key_exc.value)
+
+        with pytest.raises(KeyNotFoundError) as llm_exc:
+            await keys_service.get_llm_key(
+                s,
+                audit_session_factory=audit_session_factory,
+                user_id=missing_uid,
+                job_id=None,
+                reason="test",
+                private_key=keypair.private_key,
+            )
+        assert str(missing_uid) not in str(llm_exc.value)
 
 
 async def test_pausing_a_key_pauses_only_queued_jobs_not_other_running_jobs(
@@ -1502,7 +1985,8 @@ async def test_api_key_never_reaches_job_run_or_event_rows_on_tmdb_errors(
 
     async with audit_session_factory() as s:
         db_job = await jobs_repo.get_job(s, user_id=user_id, job_id=job.id)
-    assert db_job is not None and db_job.status == "paused"
+    expected_status = "paused" if status_code == 401 else "queued"
+    assert db_job is not None and db_job.status == expected_status
     stored = await _stored_text_for_user(audit_session_factory, user_id)
     assert "TMDB" in stored
     assert secret not in stored
