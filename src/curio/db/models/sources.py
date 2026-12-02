@@ -39,6 +39,8 @@ _MEDIA_TYPE_CHECK = "media_type IN ('movie', 'series')"
 _ISSUE_STATUS_CHECK = "status IN ('pending', 'resolved', 'dismissed')"
 # Ratings use Curio's 0-10 scale (Letterboxd stars x 2) in every table.
 _RATING_CHECK = "rating IS NULL OR (rating >= 0 AND rating <= 10)"
+_PRIORITY_SCOPE_CHECK = "scope IN ('movie', 'series')"
+_PRIORITY_CHECK = "priority >= 0"
 
 
 class Source(Base):
@@ -252,6 +254,33 @@ class SourceUpload(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=text("now()"),
+        nullable=False,
+    )
+
+
+class UserSourcePriority(Base):
+    """Per-user, per-scope explicit ordering of `self` sources for watch-history precedence."""
+
+    __tablename__ = "user_source_priorities"
+    __table_args__ = (
+        CheckConstraint(_PRIORITY_SCOPE_CHECK, name="user_source_priorities_scope_check"),
+        CheckConstraint(_PRIORITY_CHECK, name="user_source_priorities_priority_check"),
+        ForeignKeyConstraint(
+            ["user_id", "source_id"],
+            ["user_sources.user_id", "user_sources.source_id"],
+            ondelete="CASCADE",
+            name="fk_user_source_priorities_user_source",
+        ),
+        Index("idx_user_source_priorities_user_scope", "user_id", "scope", "priority"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    scope: Mapped[str] = mapped_column(Text, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),
         nullable=False,

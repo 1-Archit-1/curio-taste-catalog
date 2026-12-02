@@ -12,7 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.catalogs import MediaItem, WatchHistory
-from curio.db.models.sources import ImportIssue, Source, SourceItem, SourceUpload, UserSource
+from curio.db.models.sources import (
+    ImportIssue,
+    Source,
+    SourceItem,
+    SourceUpload,
+    UserSource,
+    UserSourcePriority,
+)
 
 # Items that say the user watched, is watching, or dropped a title. Simkl writes the last two.
 _WATCH_SIGNAL_KINDS = ("watched", "rating", "diary", "watching", "dropped")
@@ -260,15 +267,77 @@ async def list_self_user_ids_for_source(
     return list(rows)
 
 
-async def list_user_self_sources(session: AsyncSession, *, user_id: UUID) -> list[Source]:
-    """The user's `self` sources, oldest subscription first (the order precedence uses)."""
-    rows = await session.scalars(
-        select(Source)
+async def list_user_self_sources_with_meta(
+    session: AsyncSession, *, user_id: UUID
+) -> list[tuple[Source, UserSource]]:
+    """The user's `self` sources with subscription metadata, oldest subscription first."""
+    rows = await session.execute(
+        select(Source, UserSource)
         .join(UserSource, UserSource.source_id == Source.id)
-        .where(UserSource.user_id == user_id, UserSource.role == "self")
+        .where(UserSource.user_id == user_id, UserSource.role == "self", _visible_to(user_id))
         .order_by(UserSource.created_at.asc(), UserSource.source_id.asc())
     )
-    return list(rows)
+    return [(row[0], row[1]) for row in rows.all()]
+
+
+async def list_user_source_priorities(
+    session: AsyncSession, *, user_id: UUID
+) -> dict[tuple[str, UUID], int]:
+    """Explicit `(scope, source_id) -> priority` overrides for `user_id`."""
+    rows = await session.execute(
+        select(
+            UserSourcePriority.scope,
+            UserSourcePriority.source_id,
+            UserSourcePriority.priority,
+        ).where(UserSourcePriority.user_id == user_id)
+    )
+    return {(row[0], row[1]): row[2] for row in rows.all()}
+
+
+async def replace_user_source_priorities(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    scope: str,
+    ordered_source_ids: Sequence[UUID],
+) -> None:
+    """Replace the user's explicit priority order for `scope`."""
+    await session.execute(
+        delete(UserSourcePriority).where(
+            UserSourcePriority.user_id == user_id,
+            UserSourcePriority.scope == scope,
+        )
+    )
+    if not ordered_source_ids:
+        return
+    await session.execute(
+        pg_insert(UserSourcePriority).values(
+            [
+                {
+                    "user_id": user_id,
+                    "scope": scope,
+                    "source_id": source_id,
+                    "priority": idx,
+                }
+                for idx, source_id in enumerate(ordered_source_ids)
+            ]
+        )
+    )
+
+
+async def delete_user_source_priorities_for_source(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    source_id: UUID,
+) -> None:
+    """Remove any explicit priority rows for `(user_id, source_id)` across all scopes."""
+    await session.execute(
+        delete(UserSourcePriority).where(
+            UserSourcePriority.user_id == user_id,
+            UserSourcePriority.source_id == source_id,
+        )
+    )
 
 
 async def delete_source(session: AsyncSession, *, source_id: UUID) -> None:
@@ -367,19 +436,54 @@ async def list_source_watch_signals(
     return list(rows)
 
 
-async def upsert_owned_watch_history(
+async def delete_non_manual_watch_history_except(
     session: AsyncSession,
     *,
     user_id: UUID,
-    source_id: UUID,
+    keep_titles: Sequence[tuple[str, int]],
+) -> None:
+    """Delete source-written watch history rows not in `keep_titles`. Manual rows stay."""
+    if not keep_titles:
+        await session.execute(
+            delete(WatchHistory).where(
+                WatchHistory.user_id == user_id,
+                WatchHistory.source_id.is_not(None),
+            )
+        )
+        return
+    existing_rows = await session.execute(
+        select(WatchHistory.media_type, WatchHistory.tmdb_id).where(
+            WatchHistory.user_id == user_id,
+            WatchHistory.source_id.is_not(None),
+        )
+    )
+    existing = {(row[0], row[1]) for row in existing_rows.all()}
+    stale = sorted(existing - set(keep_titles))
+    for start in range(0, len(stale), _INSERT_CHUNK_ROWS):
+        chunk = stale[start : start + _INSERT_CHUNK_ROWS]
+        await session.execute(
+            delete(WatchHistory).where(
+                WatchHistory.user_id == user_id,
+                WatchHistory.source_id.is_not(None),
+                tuple_(WatchHistory.media_type, WatchHistory.tmdb_id).in_(chunk),
+            )
+        )
+
+
+async def upsert_merged_watch_history(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
     rows: list[dict[str, object]],
 ) -> None:
-    """Write `rows` as watch history owned by `source_id`.
+    """Insert or update merged source-written watch history rows.
 
-    Inserts titles the user has no row for, and overwrites rows this source already owns. A row
-    that is manual (`source_id IS NULL`) or owned by another source is left as it is.
+    Inserts titles the user has no row for, and updates existing source-written rows
+    (`source_id IS NOT NULL`). Manual rows (`source_id IS NULL`) are never touched.
     """
-    payload = [{**r, "user_id": user_id, "source_id": source_id} for r in rows]
+    if not rows:
+        return
+    payload = [{**r, "user_id": user_id} for r in rows]
     for chunk in _chunks(payload):
         stmt = pg_insert(WatchHistory).values(list(chunk))
         await session.execute(
@@ -390,53 +494,12 @@ async def upsert_owned_watch_history(
                     "rating": stmt.excluded.rating,
                     "watched_at": stmt.excluded.watched_at,
                     "source": stmt.excluded.source,
+                    "source_id": stmt.excluded.source_id,
                     "updated_at": func.now(),
                 },
-                where=WatchHistory.source_id == stmt.excluded.source_id,
+                where=WatchHistory.source_id.is_not(None),
             )
         )
-
-
-async def delete_stale_owned_watch_history(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    source_id: UUID,
-) -> None:
-    """Delete rows `source_id` owns for the user whose title is no longer among its signals."""
-    has_signal = (
-        select(SourceItem.source_id)
-        .where(
-            SourceItem.source_id == source_id,
-            SourceItem.media_type == WatchHistory.media_type,
-            SourceItem.tmdb_id == WatchHistory.tmdb_id,
-            SourceItem.item_kind.in_(_WATCH_SIGNAL_KINDS),
-        )
-        .exists()
-    )
-    await session.execute(
-        delete(WatchHistory).where(
-            WatchHistory.user_id == user_id,
-            WatchHistory.source_id == source_id,
-            ~has_signal,
-        )
-    )
-
-
-async def delete_watch_history_owned_outside(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    keep_source_ids: Sequence[UUID],
-) -> None:
-    """Delete the user's rows owned by any source not in `keep_source_ids`. Manual rows stay."""
-    await session.execute(
-        delete(WatchHistory).where(
-            WatchHistory.user_id == user_id,
-            WatchHistory.source_id.is_not(None),
-            WatchHistory.source_id.not_in(list(keep_source_ids)),
-        )
-    )
 
 
 async def upsert_import_issue(

@@ -79,6 +79,7 @@ from curio.api.schemas.sources import (
     ImportIssueResolveRequest,
     ImportIssueStatus,
     ImportItemKind,
+    SelfPrioritiesOut,
     SourceCreateRequest,
     SourceKind,
     SourceListResponse,
@@ -86,6 +87,7 @@ from curio.api.schemas.sources import (
     SourcePreviewItemOut,
     SourcePreviewRequest,
     SourcePreviewResponse,
+    SourcePriorityUpdateRequest,
     SourceRole,
     SourceUpdateRequest,
 )
@@ -832,16 +834,46 @@ def _issue_to_out(issue: ImportIssue) -> ImportIssueOut:
     )
 
 
-@router.get("/sources")
-async def list_sources(user: CurrentUser, session: DbSession) -> SourceListResponse:
-    items = await sources_service.list_user_sources(session, user_id=user.id)
+async def _build_source_list_response(
+    session: AsyncSession, *, user_id: UUID
+) -> SourceListResponse:
+    items = await sources_service.list_user_sources(session, user_id=user_id)
     active_import = await jobs_service.get_running_job(
-        session, user_id=user.id, job_kind="lb_import"
+        session, user_id=user_id, job_kind="lb_import"
     )
+    priorities = await sources_service.get_self_source_priorities(session, user_id=user_id)
     return SourceListResponse(
         sources=[_source_to_out(item) for item in items],
         active_import_job_id=active_import.id if active_import else None,
+        self_priorities=SelfPrioritiesOut(
+            movie=priorities["movie"],
+            series=priorities["series"],
+        ),
     )
+
+
+@router.get("/sources")
+async def list_sources(user: CurrentUser, session: DbSession) -> SourceListResponse:
+    return await _build_source_list_response(session, user_id=user.id)
+
+
+@router.put("/sources/priority")
+async def update_source_priority(
+    payload: SourcePriorityUpdateRequest,
+    user: CurrentUser,
+    session: DbSession,
+) -> SourceListResponse:
+    """Reorder `self` sources for a media scope (`movie` or `series`) and resync watch history."""
+    try:
+        await sources_service.update_self_source_priorities(
+            session,
+            user_id=user.id,
+            scope=payload.scope,
+            source_ids=payload.source_ids,
+        )
+    except sources_service.InvalidSourceOperationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+    return await _build_source_list_response(session, user_id=user.id)
 
 
 @router.post("/sources/preview")

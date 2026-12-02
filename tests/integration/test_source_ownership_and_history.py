@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -14,7 +14,7 @@ from curio.clients.letterboxd import parse_export_zip
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import TmdbClient
 from curio.db.models.catalogs import MediaItem, WatchHistory
-from curio.db.models.sources import ImportIssue, Source, SourceItem, UserSource
+from curio.db.models.sources import ImportIssue, Source, SourceItem, UserSource, UserSourcePriority
 from curio.repositories import sources as sources_repo
 from curio.services import sources as sources_service
 from curio.services.users import ProvisionedUser
@@ -196,14 +196,17 @@ async def _export_source(
     session: AsyncSession,
     user: ProvisionedUser,
     key: str,
-    items: list[tuple[str, int, str, float | None]],
+    items: list[tuple[str, int, str, float | None]]
+    | list[tuple[str, int, str, float | None, datetime | None]],
     role: str = "self",
+    kind: str = "lb_profile_csv",
 ) -> Source:
-    """An owned export source with `(media_type, tmdb_id, item_kind, rating)` items."""
+    """An owned source with `(media_type, tmdb_id, item_kind, rating[, watched_at])` items."""
+    owner_user_id = None if kind == "lb_diary_rss" else user.user.id
     source = await sources_repo.get_or_create_source(
         session,
-        kind="lb_profile_csv",
-        owner_user_id=user.user.id,
+        kind=kind,
+        owner_user_id=owner_user_id,
         external_key=key,
         label=key,
         url=None,
@@ -221,14 +224,14 @@ async def _export_source(
         rows=[
             {
                 "source_id": source.id,
-                "media_type": media_type,
-                "tmdb_id": tmdb_id,
-                "item_kind": kind,
-                "rating": rating,
-                "watched_at": None,
+                "media_type": row[0],
+                "tmdb_id": row[1],
+                "item_kind": row[2],
+                "rating": row[3],
+                "watched_at": row[4] if len(row) > 4 else None,
                 "entry_url": None,
             }
-            for media_type, tmdb_id, kind, rating in items
+            for row in items
         ],
     )
     return source
@@ -240,7 +243,9 @@ async def test_a_second_self_source_never_overwrites_and_takes_over_when_the_fir
 ):
     user = await make_committed_user("precedence_user")
     uid = user.user.id
-    first = await _export_source(session, user, "first", [("movie", 603, "rating", 8.0)])
+    first = await _export_source(
+        session, user, "first", [("movie", 603, "rating", 8.0)], kind="lb_profile_csv"
+    )
     await sources_service.resync_watch_history(session, user_id=uid)
     # A manual row for a title both sources have.
     await sources_repo.ensure_media_item_stubs(
@@ -252,12 +257,13 @@ async def test_a_second_self_source_never_overwrites_and_takes_over_when_the_fir
     second = await _export_source(
         session,
         user,
-        "second",
+        "list:second",
         [
             ("movie", 603, "rating", 4.0),
             ("movie", 87101, "rating", 6.0),
             ("series", 1396, "rating", 3.0),
         ],
+        kind="lb_list_csv",
     )
     await sources_service.resync_watch_history(session, user_id=uid)
 
@@ -267,7 +273,7 @@ async def test_a_second_self_source_never_overwrites_and_takes_over_when_the_fir
     manual = rows[("series", 1396)]
     assert (manual.rating, manual.source_id, manual.source) == (7.0, None, "manual")
 
-    # The owner's own changes propagate, even to a rating it dropped.
+    # When the primary owner drops its rating, it stays owner and the lower source fills rating.
     await sources_repo.replace_source_items(
         session,
         source_id=first.id,
@@ -285,7 +291,7 @@ async def test_a_second_self_source_never_overwrites_and_takes_over_when_the_fir
     )
     await sources_service.resync_watch_history(session, user_id=uid)
     rows = await _history(session, user)
-    assert (rows[("movie", 603)].rating, rows[("movie", 603)].source_id) == (None, first.id)
+    assert (rows[("movie", 603)].rating, rows[("movie", 603)].source_id) == (4.0, first.id)
 
     # Removing the first source deletes its rows, then the second takes over the title.
     await sources_service.remove_user_source(session, user_id=uid, source_id=first.id)
@@ -577,3 +583,390 @@ async def test_an_ambiguous_tv_match_goes_to_review(
         ("series", 1),
         ("series", 2),
     }
+
+
+# --- Multi-source precedence & hybrid merge (Issue #35) -----------------------------------------
+
+
+async def test_default_kind_precedence_simkl_over_rss_over_profile_over_list(
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("kind_rank_user")
+    uid = user.user.id
+    # Create lowest-rank kind first and highest-rank kind last to prove default rank beats order.
+    list_src = await _export_source(
+        session,
+        user,
+        "list:favs",
+        [("movie", 603, "watched", 2.0)],
+        kind="lb_list_csv",
+    )
+    profile_src = await _export_source(
+        session,
+        user,
+        "profile",
+        [("movie", 603, "rating", 4.0)],
+        kind="lb_profile_csv",
+    )
+    rss_src = await _export_source(
+        session,
+        user,
+        "alice_rss",
+        [("movie", 603, "diary", 6.0)],
+        kind="lb_diary_rss",
+    )
+    simkl_src = await _export_source(
+        session,
+        user,
+        "account",
+        [("movie", 603, "watched", 8.0)],
+        kind="simkl",
+    )
+    await sources_service.resync_watch_history(session, user_id=uid)
+
+    priorities = await sources_service.get_self_source_priorities(session, user_id=uid)
+    assert priorities["movie"] == [simkl_src.id, rss_src.id, profile_src.id, list_src.id]
+    assert priorities["series"] == [simkl_src.id, rss_src.id, profile_src.id, list_src.id]
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.source, row.rating) == (simkl_src.id, "simkl", 8.0)
+
+    # Demote Simkl? Wait: Simkl cannot change role, so remove RSS and check profile vs list,
+    # or drop title from Simkl -> RSS takes over -> drop from RSS -> profile takes over.
+    await sources_repo.replace_source_items(session, source_id=simkl_src.id, rows=[])
+    await sources_service.resync_watch_history(session, user_id=uid)
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.source, row.rating) == (rss_src.id, "letterboxd", 6.0)
+
+    await sources_service.update_source_role(
+        session, user_id=uid, source_id=rss_src.id, role="taste"
+    )
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.source, row.rating) == (profile_src.id, "letterboxd", 4.0)
+
+    await sources_service.remove_user_source(session, user_id=uid, source_id=profile_src.id)
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.source, row.rating) == (list_src.id, "letterboxd", 2.0)
+
+
+async def test_hybrid_merge_combines_owner_status_fallback_rating_and_latest_watched_at(
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("hybrid_merge_user")
+    uid = user.user.id
+    t1 = datetime(2026, 1, 10, tzinfo=UTC)
+    t2 = datetime(2026, 3, 15, tzinfo=UTC)
+    t3 = datetime(2026, 5, 20, tzinfo=UTC)
+
+    simkl_src = await _export_source(
+        session,
+        user,
+        "account",
+        [("series", 1396, "watching", None, t1)],
+        kind="simkl",
+    )
+    rss_src = await _export_source(
+        session,
+        user,
+        "alice_rss_hybrid",
+        [("series", 1396, "diary", 8.0, t2)],
+        kind="lb_diary_rss",
+    )
+    profile_src = await _export_source(
+        session,
+        user,
+        "profile",
+        [("series", 1396, "watched", 6.0, t3)],
+        kind="lb_profile_csv",
+    )
+    await sources_service.resync_watch_history(session, user_id=uid)
+
+    row = (await _history(session, user))[("series", 1396)]
+    assert row.source_id == simkl_src.id
+    assert row.source == "simkl"
+    assert row.status == "watching"
+    assert row.rating == 8.0  # filled from rss_src (first non-null in priority order)
+    assert row.watched_at == t3  # latest non-null watched_at across all three
+
+    # Demoting rss_src to `taste` falls back rating to profile_src (6.0).
+    await sources_service.update_source_role(
+        session, user_id=uid, source_id=rss_src.id, role="taste"
+    )
+    row = (await _history(session, user))[("series", 1396)]
+    assert (row.source_id, row.status, row.rating, row.watched_at) == (
+        simkl_src.id,
+        "watching",
+        6.0,
+        t3,
+    )
+
+    # When primary owner adds a rating, it overrides the fallback rating.
+    await sources_repo.replace_source_items(
+        session,
+        source_id=simkl_src.id,
+        rows=[
+            {
+                "source_id": simkl_src.id,
+                "media_type": "series",
+                "tmdb_id": 1396,
+                "item_kind": "watching",
+                "rating": 9.0,
+                "watched_at": t1,
+                "entry_url": None,
+            }
+        ],
+    )
+    await sources_service.resync_watch_history(session, user_id=uid)
+    row = (await _history(session, user))[("series", 1396)]
+    assert (row.source_id, row.status, row.rating, row.watched_at) == (
+        simkl_src.id,
+        "watching",
+        9.0,
+        t3,
+    )
+    assert profile_src.id != simkl_src.id
+
+
+async def test_separate_movie_and_series_priorities(
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("per_scope_user")
+    uid = user.user.id
+    simkl_src = await _export_source(
+        session,
+        user,
+        "account",
+        [
+            ("movie", 603, "watched", 5.0),
+            ("series", 1396, "dropped", 4.0),
+        ],
+        kind="simkl",
+    )
+    lb_src = await _export_source(
+        session,
+        user,
+        "profile",
+        [
+            ("movie", 603, "rating", 9.0),
+            ("series", 1396, "watched", 8.0),
+        ],
+        kind="lb_profile_csv",
+    )
+
+    # Put Letterboxd #1 for movies while leaving Simkl #1 for series.
+    await sources_service.update_self_source_priorities(
+        session, user_id=uid, scope="movie", source_ids=[lb_src.id, simkl_src.id]
+    )
+    rows = await _history(session, user)
+    assert (rows[("movie", 603)].source_id, rows[("movie", 603)].rating) == (lb_src.id, 9.0)
+    assert (
+        rows[("series", 1396)].source_id,
+        rows[("series", 1396)].status,
+        rows[("series", 1396)].rating,
+    ) == (simkl_src.id, "dropped", 4.0)
+
+    # Adding a new `self` source appends after explicitly prioritized sources in `movie`,
+    # and sorts in default kind order for `series` (where no explicit priorities exist).
+    rss_src = await _export_source(
+        session,
+        user,
+        "new_rss",
+        [("movie", 603, "diary", 7.0), ("series", 1396, "diary", 7.0)],
+        kind="lb_diary_rss",
+    )
+    priorities = await sources_service.get_self_source_priorities(session, user_id=uid)
+    assert priorities["movie"] == [lb_src.id, simkl_src.id, rss_src.id]
+    assert priorities["series"] == [simkl_src.id, rss_src.id, lb_src.id]
+
+
+async def test_manual_watch_history_survives_priority_reorder_and_resync(
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("manual_priority_user")
+    uid = user.user.id
+    simkl_src = await _export_source(
+        session,
+        user,
+        "account",
+        [("movie", 603, "watched", 9.0)],
+        kind="simkl",
+    )
+    lb_src = await _export_source(
+        session,
+        user,
+        "profile",
+        [("movie", 603, "rating", 5.0)],
+        kind="lb_profile_csv",
+    )
+    session.add(
+        WatchHistory(
+            user_id=uid,
+            media_type="movie",
+            tmdb_id=603,
+            status="watched",
+            rating=10.0,
+            source="manual",
+            source_id=None,
+        )
+    )
+    await session.flush()
+
+    await sources_service.update_self_source_priorities(
+        session, user_id=uid, scope="movie", source_ids=[lb_src.id, simkl_src.id]
+    )
+    await sources_service.update_self_source_priorities(
+        session, user_id=uid, scope="series", source_ids=[lb_src.id, simkl_src.id]
+    )
+
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.source, row.rating) == (None, "manual", 10.0)
+
+
+async def test_demoting_prioritized_source_clears_priority_rows_and_reconciles(
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("demote_priority_user")
+    uid = user.user.id
+    rss_src = await _export_source(
+        session,
+        user,
+        "alice_demote_rss",
+        [("movie", 603, "watched", None)],
+        kind="lb_diary_rss",
+    )
+    profile_src = await _export_source(
+        session,
+        user,
+        "profile",
+        [("movie", 603, "rating", 7.0)],
+        kind="lb_profile_csv",
+    )
+    await sources_service.update_self_source_priorities(
+        session, user_id=uid, scope="movie", source_ids=[rss_src.id, profile_src.id]
+    )
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.rating) == (rss_src.id, 7.0)
+
+    # Demoting fallback clears its priority row and clears the fallback rating on primary.
+    await sources_service.update_source_role(
+        session, user_id=uid, source_id=profile_src.id, role="taste"
+    )
+    remaining_for_profile = list(
+        await session.scalars(
+            select(UserSourcePriority).where(
+                UserSourcePriority.user_id == uid,
+                UserSourcePriority.source_id == profile_src.id,
+            )
+        )
+    )
+    assert remaining_for_profile == []
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.rating) == (rss_src.id, None)
+
+    # Promoting profile back to `self` appends it after explicitly prioritized rss_src.
+    await sources_service.update_source_role(
+        session, user_id=uid, source_id=profile_src.id, role="self"
+    )
+    priorities = await sources_service.get_self_source_priorities(session, user_id=uid)
+    assert priorities["movie"] == [rss_src.id, profile_src.id]
+
+    # Demoting primary transfers ownership cleanly to profile_src.
+    await sources_service.update_source_role(
+        session, user_id=uid, source_id=rss_src.id, role="taste"
+    )
+    row = (await _history(session, user))[("movie", 603)]
+    assert (row.source_id, row.rating) == (profile_src.id, 7.0)
+
+
+async def test_source_priority_api_get_put_and_validation(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+):
+    user = await make_committed_user("priority_api_user")
+    simkl_src = await _export_source(
+        session,
+        user,
+        "account",
+        [("movie", 603, "watched", 5.0), ("series", 1396, "watched", 9.0)],
+        kind="simkl",
+    )
+    lb_src = await _export_source(
+        session,
+        user,
+        "profile",
+        [("movie", 603, "rating", 8.0), ("series", 1396, "rating", 6.0)],
+        kind="lb_profile_csv",
+    )
+    taste_src = await _export_source(
+        session,
+        user,
+        "friend_rss",
+        [("movie", 603, "diary", 10.0)],
+        role="taste",
+        kind="lb_diary_rss",
+    )
+    await sources_service.resync_watch_history(session, user_id=user.user.id)
+
+    await login(client, user.login_token)
+    get_resp = await client.get("/api/sources")
+    assert get_resp.status_code == 200
+    body = get_resp.json()
+    assert body["self_priorities"] == {
+        "movie": [str(simkl_src.id), str(lb_src.id)],
+        "series": [str(simkl_src.id), str(lb_src.id)],
+    }
+
+    # Reorder movie priority to [lb_src, simkl_src]
+    put_resp = await client.put(
+        "/api/sources/priority",
+        json={"scope": "movie", "source_ids": [str(lb_src.id), str(simkl_src.id)]},
+    )
+    assert put_resp.status_code == 200
+    put_body = put_resp.json()
+    assert put_body["self_priorities"] == {
+        "movie": [str(lb_src.id), str(simkl_src.id)],
+        "series": [str(simkl_src.id), str(lb_src.id)],
+    }
+    rows = await _history(session, user)
+    assert (rows[("movie", 603)].source_id, rows[("movie", 603)].rating) == (lb_src.id, 8.0)
+    assert (rows[("series", 1396)].source_id, rows[("series", 1396)].rating) == (simkl_src.id, 9.0)
+
+    # Validation errors: duplicate, missing self source, non-self taste source, unknown ID -> 400
+    assert (
+        await client.put(
+            "/api/sources/priority",
+            json={"scope": "movie", "source_ids": [str(lb_src.id), str(lb_src.id)]},
+        )
+    ).status_code == 400
+    assert (
+        await client.put(
+            "/api/sources/priority",
+            json={"scope": "movie", "source_ids": [str(lb_src.id)]},
+        )
+    ).status_code == 400
+    assert (
+        await client.put(
+            "/api/sources/priority",
+            json={
+                "scope": "movie",
+                "source_ids": [str(lb_src.id), str(simkl_src.id), str(taste_src.id)],
+            },
+        )
+    ).status_code == 400
+    assert (
+        await client.put(
+            "/api/sources/priority",
+            json={"scope": "movie", "source_ids": [str(lb_src.id), str(uuid4())]},
+        )
+    ).status_code == 400
+    assert (
+        await client.put(
+            "/api/sources/priority",
+            json={"scope": "anime", "source_ids": [str(lb_src.id), str(simkl_src.id)]},
+        )
+    ).status_code == 422

@@ -36,7 +36,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0008"]
+    assert versions == ["0009"]
     assert has_vector is not None
 
 
@@ -376,4 +376,72 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0008"]
+    assert versions == ["0009"]
+
+
+def test_source_priorities_migration_applies_and_downgrades_cleanly(empty_database_url):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "head")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        user_id = _insert_user(conn)
+        source_id = conn.execute(
+            "INSERT INTO sources (kind, owner_user_id, external_key, label) "
+            "VALUES ('lb_profile_csv', %s, 'profile', 'LB') RETURNING id",
+            (user_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO user_sources (user_id, source_id, role) VALUES (%s, %s, 'self')",
+            (user_id, source_id),
+        )
+        indexes = {
+            r[0]
+            for r in conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        }
+        assert "idx_user_source_priorities_user_scope" in indexes
+
+        conn.execute(
+            "INSERT INTO user_source_priorities (user_id, scope, source_id, priority) "
+            "VALUES (%s, 'movie', %s, 0)",
+            (user_id, source_id),
+        )
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO user_source_priorities (user_id, scope, source_id, priority) "
+                "VALUES (%s, 'anime', %s, 0)",
+                (user_id, source_id),
+            )
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO user_source_priorities (user_id, scope, source_id, priority) "
+                "VALUES (%s, 'series', %s, -1)",
+                (user_id, source_id),
+            )
+
+        # Deleting the user_source subscription cascades to user_source_priorities.
+        conn.execute(
+            "DELETE FROM user_sources WHERE user_id = %s AND source_id = %s",
+            (user_id, source_id),
+        )
+        remaining = conn.execute(
+            "SELECT count(*) FROM user_source_priorities WHERE user_id = %s",
+            (user_id,),
+        ).fetchone()[0]
+        assert remaining == 0
+
+    command.downgrade(cfg, "0008")
+    with psycopg.connect(empty_database_url) as conn:
+        tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+            )
+        }
+        indexes = {
+            r[0]
+            for r in conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        }
+        assert "user_source_priorities" not in tables
+        assert "idx_user_source_priorities_user_scope" not in indexes
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)

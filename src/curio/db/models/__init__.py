@@ -29,6 +29,7 @@ from curio.db.models.sources import (  # noqa: E402
     SourceItem,
     SourceUpload,
     UserSource,
+    UserSourcePriority,
 )
 from curio.db.models.users import LoginToken, Session, User  # noqa: E402
 
@@ -55,6 +56,7 @@ __all__ = [
     "User",
     "UserApiKey",
     "UserSource",
+    "UserSourcePriority",
     "Veto",
     "WatchHistory",
 ]

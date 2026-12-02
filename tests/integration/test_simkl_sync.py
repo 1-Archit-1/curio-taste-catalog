@@ -697,14 +697,16 @@ async def test_simkl_never_overwrites_manual_or_letterboxd_history(env: Env, sim
                 }
             ],
         )
-        await sources_service.resync_watch_history(s, user_id=env.uid)
+        await sources_service.update_self_source_priorities(
+            s, user_id=env.uid, scope="series", source_ids=[lb.id, env.source_id]
+        )
         await s.commit()
         lb_id = lb.id
 
     await _run_first_sync(env, simkl)
     history = await env.history()
-    # The manual row is untouched. Letterboxd subscribed after Simkl, but it wrote Breaking Bad
-    # first, so Simkl's rating for it doesn't take over.
+    # The manual row is untouched. Letterboxd is explicitly prioritized above Simkl for series,
+    # so Simkl's rating for Breaking Bad doesn't take over.
     assert (history[("movie", 603)].rating, history[("movie", 603)].source_id) == (3.0, None)
     assert history[("series", 1396)].rating == 7.0
     assert history[("series", 1396)].source_id == lb_id
