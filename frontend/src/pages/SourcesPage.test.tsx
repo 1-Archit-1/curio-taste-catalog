@@ -1,9 +1,48 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App";
 import { AuthProvider } from "../auth/AuthContext";
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  readonly url: string;
+  closed = false;
+  private listeners = new Map<string, Set<EventListener>>();
+
+  constructor(url: string) {
+    this.url = url;
+    MockEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: EventListener) {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: EventListener) {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string, data?: unknown) {
+    const event =
+      data === undefined
+        ? new Event(type)
+        : new MessageEvent(type, { data: JSON.stringify(data) });
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -30,46 +69,6 @@ function importJob(status: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-function jobStatus(
-  status: "running" | "succeeded" | "failed" | "paused",
-  extra: Record<string, unknown> = {},
-) {
-  const events: Array<{
-    id: number;
-    step: string;
-    message: string;
-    payload: Record<string, unknown> | null;
-    created_at: string;
-  }> = [
-    {
-      id: 1,
-      step: "match",
-      message: "Matching 6 rows against TMDB",
-      payload: null,
-      created_at: "2026-11-22T12:00:01Z",
-    },
-  ];
-  if (status === "succeeded") {
-    events.push({
-      id: 2,
-      step: "import",
-      message: "Imported 5 titles; 1 to review.",
-      payload: {
-        matched_count: 5,
-        issue_count: 1,
-        skipped_count: 0,
-        source_count: 2,
-      },
-      created_at: "2026-11-22T12:00:05Z",
-    });
-  }
-  return {
-    job: importJob(status, extra),
-    run: null,
-    events,
-  };
-}
-
 function renderSourcesApp() {
   return render(
     <MemoryRouter initialEntries={["/sources"]}>
@@ -84,6 +83,8 @@ describe("SourcesPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
+    MockEventSource.instances = [];
+    vi.stubGlobal("EventSource", MockEventSource);
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockReset();
   });
@@ -171,28 +172,26 @@ describe("SourcesPage", () => {
       },
     ];
 
-    let jobPolls = 0;
     fetchMock.mockImplementation(async (input, init) => {
       const req =
         input instanceof Request
           ? input
           : new Request(new URL(String(input), "http://localhost"), init);
       const url = new URL(req.url, "http://localhost");
-      const method = req.method.toUpperCase();
-
-      if (url.pathname === "/api/auth/me") {
+      const key = `${req.method.toUpperCase()} ${url.pathname}`;
+      if (key === "GET /api/auth/me") {
         return jsonResponse({
           user_id: "00000000-0000-0000-0000-000000000001",
           username: "archit",
         });
       }
-      if (url.pathname === "/api/simkl/connection" && method === "GET") {
+      if (key === "GET /api/simkl/connection") {
         return jsonResponse({ configured: false, connected: false });
       }
-      if (url.pathname === "/api/sources" && method === "GET") {
+      if (key === "GET /api/sources") {
         return jsonResponse({ sources });
       }
-      if (url.pathname === "/api/sources/preview" && method === "POST") {
+      if (key === "POST /api/sources/preview") {
         return jsonResponse({
           kind: "lb_diary_rss",
           username: "bob",
@@ -210,7 +209,7 @@ describe("SourcesPage", () => {
           ],
         });
       }
-      if (url.pathname === "/api/sources" && method === "POST") {
+      if (key === "POST /api/sources") {
         const created = {
           id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
           kind: "lb_diary_rss",
@@ -227,7 +226,10 @@ describe("SourcesPage", () => {
         sources = [created, ...sources];
         return jsonResponse(created, 201);
       }
-      if (url.pathname.startsWith("/api/sources/") && method === "PATCH") {
+      if (
+        url.pathname.startsWith("/api/sources/") &&
+        req.method.toUpperCase() === "PATCH"
+      ) {
         const id = url.pathname.split("/")[3];
         const body = (await req.json()) as { role: string };
         sources = sources.map((s) =>
@@ -235,44 +237,47 @@ describe("SourcesPage", () => {
         );
         return jsonResponse(sources.find((s) => s.id === id));
       }
-      if (url.pathname.endsWith("/refresh") && method === "POST") {
+      if (
+        url.pathname.endsWith("/refresh") &&
+        req.method.toUpperCase() === "POST"
+      ) {
         const id = url.pathname.split("/")[3];
         sources = sources.map((s) =>
           s.id === id ? { ...s, item_count: 15 } : s,
         );
         return jsonResponse(sources.find((s) => s.id === id));
       }
-      if (url.pathname.startsWith("/api/sources/") && method === "DELETE") {
+      if (
+        url.pathname.startsWith("/api/sources/") &&
+        req.method.toUpperCase() === "DELETE"
+      ) {
         const id = url.pathname.split("/")[3];
         sources = sources.filter((s) => s.id !== id);
         return jsonResponse({ message: "Source removed." });
       }
-      if (url.pathname === "/api/sources/import-zip" && method === "POST") {
+      if (key === "POST /api/sources/import-zip") {
         return jsonResponse(importJob("queued"), 202);
       }
-      if (url.pathname === `/api/jobs/${IMPORT_JOB_ID}` && method === "GET") {
-        jobPolls += 1;
-        return jsonResponse(
-          jobPolls < 2 ? jobStatus("running") : jobStatus("succeeded"),
-        );
-      }
-      if (url.pathname === "/api/import-issues" && method === "GET") {
+      if (key === "GET /api/import-issues") {
         return jsonResponse({ issues, pending_count: issues.length });
       }
-      if (url.pathname.endsWith("/resolve") && method === "POST") {
+      if (
+        url.pathname.endsWith("/resolve") &&
+        req.method.toUpperCase() === "POST"
+      ) {
         const id = url.pathname.split("/")[3];
         issues = issues.filter((i) => i.id !== id);
         return jsonResponse({ id, status: "resolved" });
       }
-      if (url.pathname.endsWith("/dismiss") && method === "POST") {
+      if (
+        url.pathname.endsWith("/dismiss") &&
+        req.method.toUpperCase() === "POST"
+      ) {
         const id = url.pathname.split("/")[3];
         issues = issues.filter((i) => i.id !== id);
         return jsonResponse({ id, status: "dismissed" });
       }
-      return jsonResponse(
-        { detail: `Unexpected ${method} ${url.pathname}` },
-        500,
-      );
+      return jsonResponse({ detail: `Unexpected ${key}` }, 500);
     });
 
     renderSourcesApp();
@@ -311,21 +316,44 @@ describe("SourcesPage", () => {
     );
     await user.upload(fileInput, zipFile);
     await user.click(screen.getByRole("button", { name: "Import ZIP" }));
-    // The upload returns a job; the page polls it every 2 s until the worker is done.
+    // The upload returns a job; the page follows it via SSE (useJobEvents) until it ends.
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const sse = MockEventSource.instances[0];
+    expect(sse.url).toBe(`/api/jobs/${IMPORT_JOB_ID}/events`);
+
+    act(() => {
+      sse.emit("step", {
+        id: 1,
+        step: "match",
+        message: "Matching 6 rows against TMDB",
+        payload: null,
+        created_at: "2026-11-22T12:00:01Z",
+      });
+    });
     await screen.findByText("Importing: Matching 6 rows against TMDB");
     expect(screen.getByRole("button", { name: "Import ZIP" })).toBeDisabled();
-    await screen.findByText(
-      "Imported 5 items (1 issues to review).",
-      {},
-      { timeout: 6000 },
-    );
-    expect(jobPolls).toBe(2);
+
+    const beforeReloadCount = issuedRequests().length;
+    act(() => {
+      sse.emit("step", {
+        id: 2,
+        step: "import",
+        message: "Imported 5 titles; 1 to review.",
+        payload: {
+          matched_count: 5,
+          issue_count: 1,
+          skipped_count: 0,
+          source_count: 2,
+        },
+        created_at: "2026-11-22T12:00:05Z",
+      });
+      sse.emit("status", importJob("succeeded"));
+    });
+    await screen.findByText("Imported 5 items (1 issues to review).");
+    expect(sse.closed).toBe(true);
     // The source list and import issues are reloaded once the job succeeds.
     await waitFor(() => {
-      const requests = issuedRequests();
-      const afterJob = requests.slice(
-        requests.lastIndexOf(`GET /api/jobs/${IMPORT_JOB_ID}`),
-      );
+      const afterJob = issuedRequests().slice(beforeReloadCount);
       expect(afterJob).toEqual(
         expect.arrayContaining(["GET /api/sources", "GET /api/import-issues"]),
       );
@@ -418,16 +446,19 @@ describe("SourcesPage", () => {
     installApi({
       "POST /api/sources/import-zip": () =>
         jsonResponse(importJob("queued"), 202),
-      [`GET /api/jobs/${IMPORT_JOB_ID}`]: () =>
-        jsonResponse(
-          jobStatus("failed", {
-            last_error: "Uploaded file is not a valid ZIP archive.",
-          }),
-        ),
     });
     renderSourcesApp();
 
     await chooseZip(user);
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    act(() => {
+      MockEventSource.instances[0].emit(
+        "status",
+        importJob("failed", {
+          last_error: "Uploaded file is not a valid ZIP archive.",
+        }),
+      );
+    });
 
     await screen.findByText(
       "Import failed: Uploaded file is not a valid ZIP archive.",
@@ -444,17 +475,20 @@ describe("SourcesPage", () => {
     installApi({
       "POST /api/sources/import-zip": () =>
         jsonResponse(importJob("queued"), 202),
-      [`GET /api/jobs/${IMPORT_JOB_ID}`]: () =>
-        jsonResponse(
-          jobStatus("paused", {
-            paused_reason:
-              "TMDB key paused: rejected. Replace your TMDB key in Settings to resume.",
-          }),
-        ),
     });
     renderSourcesApp();
 
     await chooseZip(user);
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    act(() => {
+      MockEventSource.instances[0].emit(
+        "status",
+        importJob("paused", {
+          paused_reason:
+            "TMDB key paused: rejected. Replace your TMDB key in Settings to resume.",
+        }),
+      );
+    });
 
     await screen.findByText(/^Import paused: TMDB key paused/);
     await waitFor(() => {
@@ -462,6 +496,109 @@ describe("SourcesPage", () => {
         issuedRequests().filter((r) => r === "GET /api/sources"),
       ).toHaveLength(2);
     });
+  });
+
+  it("resumes live SSE progress on load when active_import_job_id is present", async () => {
+    let sourcesCalls = 0;
+    installApi({
+      "GET /api/sources": () => {
+        sourcesCalls += 1;
+        return jsonResponse({
+          sources: [],
+          active_import_job_id: sourcesCalls === 1 ? IMPORT_JOB_ID : null,
+        });
+      },
+    });
+    renderSourcesApp();
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const sse = MockEventSource.instances[0];
+    expect(sse.url).toBe(`/api/jobs/${IMPORT_JOB_ID}/events`);
+    expect(
+      await screen.findByText("Importing: Waiting for a worker..."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import ZIP" })).toBeDisabled();
+
+    act(() => {
+      sse.emit("step", {
+        id: 1,
+        step: "import",
+        message: "Imported 3 titles; 0 to review.",
+        payload: {
+          matched_count: 3,
+          issue_count: 0,
+          skipped_count: 0,
+          source_count: 1,
+        },
+        created_at: "2026-11-22T12:00:05Z",
+      });
+      sse.emit("status", importJob("succeeded"));
+    });
+
+    await screen.findByText("Imported 3 items (0 issues to review).");
+    expect(sse.closed).toBe(true);
+    await waitFor(() => expect(sourcesCalls).toBe(2));
+  });
+
+  it("does not preview on keystrokes, previews on Letterboxd URL paste or submit, and ignores stale responses", async () => {
+    const user = userEvent.setup();
+    let previewCalls = 0;
+    const pendingResolvers: Array<(resp: Response) => void> = [];
+
+    installApi({
+      "POST /api/sources/preview": async (req) => {
+        previewCalls += 1;
+        const body = (await req.json()) as { input: string };
+        if (body.input === "slow-user") {
+          return await new Promise<Response>((resolve) => {
+            pendingResolvers.push(resolve);
+          });
+        }
+        return jsonResponse({
+          kind: "lb_diary_rss",
+          username: body.input.includes("bob") ? "bob" : "fast",
+          label: body.input.includes("bob")
+            ? "Letterboxd RSS (@bob)"
+            : "Letterboxd RSS (@fast)",
+          url: "https://letterboxd.com/bob/rss/",
+          entry_count: 1,
+          recent_titles: [],
+        });
+      },
+    });
+    renderSourcesApp();
+
+    const input = await screen.findByLabelText(
+      "Letterboxd profile URL or username",
+    );
+
+    // Typing a Letterboxd URL character by character must not spam preview.
+    await user.type(input, "https://letterboxd.com/alice/");
+    expect(previewCalls).toBe(0);
+
+    // Pasting a Letterboxd URL triggers preview immediately.
+    await user.clear(input);
+    await user.click(input);
+    await user.paste("https://letterboxd.com/bob/");
+    await screen.findByText("Letterboxd RSS (@bob)");
+    expect(previewCalls).toBe(1);
+
+    // Stale out-of-order response from an earlier preview is ignored.
+    await user.clear(input);
+    await user.type(input, "slow-user");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(pendingResolvers).toHaveLength(1));
+
+    await user.clear(input);
+    await user.click(input);
+    await user.paste("https://letterboxd.com/fast/");
+    await screen.findByText("Letterboxd RSS (@fast)");
+
+    // Resolve the stale first request with an error; the newer preview remains intact.
+    pendingResolvers[0](jsonResponse({ detail: "Stale failure" }, 404));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("Letterboxd RSS (@fast)")).toBeInTheDocument();
+    expect(screen.queryByText("Stale failure")).not.toBeInTheDocument();
   });
 
   it("shows when each source was last refreshed or imported", async () => {

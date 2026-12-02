@@ -147,7 +147,8 @@ class JobContext:
     emit_step: EmitStep
 
 
-JobHandler = Callable[[JobContext], Awaitable[None]]
+StepEvent = tuple[str, str, dict[str, Any] | None]
+JobHandler = Callable[[JobContext], Awaitable[StepEvent | None]]
 
 
 @dataclass(frozen=True)
@@ -160,9 +161,9 @@ class JobSpec:
     on_terminal_failure: Callable[[AsyncSession, Job], Awaitable[None]] | None = None
 
 
-async def _run_starter_pipeline(ctx: JobContext) -> None:
+async def _run_starter_pipeline(ctx: JobContext) -> StepEvent | None:
     # Resolved at call time so tests can replace `starter.run_starter_pipeline`.
-    await starter.run_starter_pipeline(
+    return await starter.run_starter_pipeline(
         ctx.session,
         session_factory=ctx.session_factory,
         settings=ctx.settings,
@@ -173,10 +174,10 @@ async def _run_starter_pipeline(ctx: JobContext) -> None:
     )
 
 
-async def _run_lb_import(ctx: JobContext) -> None:
+async def _run_lb_import(ctx: JobContext) -> StepEvent | None:
     """Import an uploaded Letterboxd export. The stored upload is removed when the job ends."""
     try:
-        await sources_service.run_lb_import_job(
+        return await sources_service.run_lb_import_job(
             ctx.session,
             session_factory=ctx.session_factory,
             settings=ctx.settings,
@@ -188,10 +189,10 @@ async def _run_lb_import(ctx: JobContext) -> None:
         raise PermanentJobError(str(exc)) from exc
 
 
-async def _run_simkl_sync(ctx: JobContext) -> None:
+async def _run_simkl_sync(ctx: JobContext) -> StepEvent | None:
     """Pull the user's Simkl library. A rejected grant pauses the job (`SimklAuthError`)."""
     try:
-        await simkl_sync.run_sync_job(
+        return await simkl_sync.run_sync_job(
             ctx.session,
             session_factory=ctx.session_factory,
             settings=ctx.settings,
@@ -204,10 +205,10 @@ async def _run_simkl_sync(ctx: JobContext) -> None:
         raise
 
 
-async def _run_simkl_revoke(ctx: JobContext) -> None:
+async def _run_simkl_revoke(ctx: JobContext) -> StepEvent | None:
     """Revoke a disconnected grant at Simkl and delete its sealed token."""
     try:
-        await simkl_sync.run_revoke_job(
+        return await simkl_sync.run_revoke_job(
             ctx.session,
             session_factory=ctx.session_factory,
             settings=ctx.settings,
@@ -221,13 +222,14 @@ async def _run_simkl_revoke(ctx: JobContext) -> None:
 
 
 # Registry of job kinds. To add one (for example `compile`):
-#   1. Write `async def handler(ctx: JobContext) -> None`. Use `ctx.session` for database work
-#      and leave per-user writes uncommitted so `_execute_job` commits them atomically with
-#      `finish_job`, use `ctx.emit_step(step, message, payload)` for progress, and read
-#      `ctx.job.payload` for job input. Raise to fail the attempt: TMDB auth errors, Simkl auth
-#      errors, and `KeyNotFoundError` pause the job on that key; `TmdbRateLimitError` and any
-#      other transient exception retry up to `max_attempts`. Only the exception types in
-#      `USER_FACING_ERRORS` have their message shown to the user.
+#   1. Write `async def handler(ctx: JobContext) -> StepEvent | None`. Use `ctx.session` for
+#      database work and leave per-user writes uncommitted so `_execute_job` commits them
+#      atomically with `finish_job`, use `ctx.emit_step(step, message, payload)` for intermediate
+#      progress (or return `(step, message, payload)` for the final step so it commits with
+#      `finish_job`), and read `ctx.job.payload` for job input. Raise to fail the attempt: TMDB
+#      auth errors, Simkl auth errors, and `KeyNotFoundError` pause the job on that key;
+#      `TmdbRateLimitError` and any other transient exception retry up to `max_attempts`. Only the
+#      exception types in `USER_FACING_ERRORS` have their message shown to the user.
 #   2. Add `"<kind>": JobSpec(pipeline=..., required_keys=(KeyType...,), handler=handler,
 #      success_message=...)` below. `required_keys` is checked when the job is enqueued and
 #      decides which key failures pause it.
@@ -381,6 +383,15 @@ async def get_job(
     return await jobs_repo.get_job(session, user_id=user_id, job_id=job_id)
 
 
+async def get_running_job(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    job_kind: str,
+) -> Job | None:
+    return await jobs_repo.get_running_job(session, user_id=user_id, job_kind=job_kind)
+
+
 async def get_job_status(
     session: AsyncSession,
     *,
@@ -441,10 +452,12 @@ async def _keep_lease_alive(
     job_id: UUID,
     worker_id: str,
     lease_seconds: int,
+    on_lease_lost: Callable[[], None] | None = None,
 ) -> None:
     """Renew the job's lease every third of its length, on short-lived sessions.
 
-    Stops once the worker no longer owns the job. Runs until cancelled by `process_one_job`.
+    Stops once the worker no longer owns the job and calls `on_lease_lost` so the running handler
+    can abort early. Runs until cancelled by `process_one_job`.
     """
     interval = lease_seconds / 3
     while True:
@@ -464,6 +477,8 @@ async def _keep_lease_alive(
             continue
         if not owned:
             log.warning("job %s: lease lost, worker %s no longer owns it", job_id, worker_id)
+            if on_lease_lost is not None:
+                on_lease_lost()
             return
 
 
@@ -556,16 +571,9 @@ async def process_one_job(
         await claim_session.commit()
     if done or spec is None:
         return True
-    heartbeat = asyncio.create_task(
-        _keep_lease_alive(
-            session_factory,
-            job_id=job.id,
-            worker_id=worker_id,
-            lease_seconds=settings.job_lease_seconds,
-        )
-    )
-    try:
-        await _execute_job(
+    lease_lost = asyncio.Event()
+    exec_task = asyncio.create_task(
+        _execute_job(
             session_factory,
             spec=spec,
             job=job,
@@ -573,6 +581,29 @@ async def process_one_job(
             rate_limiter=rate_limiter,
             worker_id=worker_id,
         )
+    )
+
+    def on_lease_lost() -> None:
+        lease_lost.set()
+        exec_task.cancel()
+
+    heartbeat = asyncio.create_task(
+        _keep_lease_alive(
+            session_factory,
+            job_id=job.id,
+            worker_id=worker_id,
+            lease_seconds=settings.job_lease_seconds,
+            on_lease_lost=on_lease_lost,
+        )
+    )
+    try:
+        await exec_task
+    except asyncio.CancelledError:
+        if not lease_lost.is_set():
+            exec_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await exec_task
+            raise
     finally:
         heartbeat.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -636,7 +667,7 @@ async def _execute_job(
                     # Commit per step so API processes listening on NOTIFY see the row right away.
                     await step_session.commit()
 
-            await spec.handler(
+            final_step = await spec.handler(
                 JobContext(
                     session=session,
                     session_factory=session_factory,
@@ -663,6 +694,15 @@ async def _execute_job(
                 status="succeeded",
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
+            if final_step is not None:
+                await jobs_repo.append_run_event(
+                    session,
+                    run_id=this_run_id,
+                    user_id=user_id,
+                    step=final_step[0],
+                    message=final_step[1],
+                    payload=final_step[2],
+                )
             event = await jobs_repo.append_run_event(
                 session,
                 run_id=this_run_id,
@@ -677,6 +717,9 @@ async def _execute_job(
                 status="succeeded",
             )
             await session.commit()
+        except asyncio.CancelledError:
+            await session.rollback()
+            raise
         except LeaseLostError:
             await session.rollback()
             log.warning("job %s: lease lost during execution by %s", job_id, worker_id)

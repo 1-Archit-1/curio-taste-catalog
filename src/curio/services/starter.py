@@ -29,7 +29,7 @@ async def run_starter_pipeline(
     job: Job,
     run: Run,
     emit_step: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
-) -> None:
+) -> tuple[str, str, dict[str, Any] | None] | None:
     """Generate initial preset candidates from watch-history seeds via TMDB recommendations."""
     del run  # Part of the pipeline runner interface; progress is emitted via `emit_step`.
     if job.preset_id is None:
@@ -58,7 +58,7 @@ async def run_starter_pipeline(
             "No watched titles found in history; 0 candidates generated",
             {"count": 0},
         )
-        return
+        return None
 
     tmdb_key = await keys_service.get_tmdb_key(
         session,
@@ -127,7 +127,7 @@ async def run_starter_pipeline(
         items=[(item.media_type, item.tmdb_id) for item in top_candidates],
     )
 
-    await emit_step(
+    return (
         "saved",
         f"Saved {len(top_candidates)} candidates",
         {"saved_count": len(top_candidates)},

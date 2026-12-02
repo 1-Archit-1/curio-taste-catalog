@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { apiClient, extractErrorDetail } from "../api/client";
 import type { components } from "../api/schema";
+import { useJobEvents } from "../hooks/useJobEvents";
 import styles from "./SourcesPage.module.css";
 
 type SimklStatus = components["schemas"]["SimklStatusResponse"];
@@ -16,15 +17,6 @@ interface SimklCardProps {
   /** Called when a sync, disconnect or connection changes what the sources list shows. */
   onChanged: () => void;
 }
-
-/** How often the card asks for a sync job's status. */
-const JOB_POLL_INTERVAL_MS = 2000;
-const TERMINAL_JOB_STATUSES = new Set([
-  "succeeded",
-  "failed",
-  "cancelled",
-  "paused",
-]);
 
 /** What `/api/simkl/callback` redirects back with. The page never sees the OAuth `code`. */
 const RETURN_MESSAGES: Record<string, Notice> = {
@@ -82,33 +74,12 @@ export function SimklCard({ onNotice, onChanged }: SimklCardProps) {
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams, onNotice]);
 
-  // Follow the sync job until it ends, the same way the page follows an import.
-  useEffect(() => {
-    if (!jobId) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function poll() {
-      const { data, error } = await apiClient.GET("/api/jobs/{job_id}", {
-        params: { path: { job_id: jobId as string } },
-      });
-      if (cancelled) return;
-      if (error || !data) {
-        setJobId(null);
-        setProgress("");
-        onNotice({
-          kind: "err",
-          text: extractErrorDetail(error, "Could not check the Simkl sync."),
-        });
-        return;
-      }
-      const { job } = data;
-      const events = data.events ?? [];
-      if (!TERMINAL_JOB_STATUSES.has(job.status)) {
-        const latest = events[events.length - 1];
-        setProgress(latest?.message ?? "Waiting for a worker...");
-        timer = setTimeout(() => void poll(), JOB_POLL_INTERVAL_MS);
-        return;
-      }
+  useJobEvents({
+    jobId,
+    onStep: (event) => {
+      setProgress(event.message);
+    },
+    onTerminal: (job, events) => {
       setJobId(null);
       setProgress("");
       if (job.status === "succeeded") {
@@ -124,15 +95,15 @@ export function SimklCard({ onNotice, onChanged }: SimklCardProps) {
             : `Simkl sync ${job.status}.`,
         });
       }
-      await load();
+      void load();
       onChanged();
-    }
-    void poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [jobId, load, onChanged, onNotice]);
+    },
+    onError: (message) => {
+      setJobId(null);
+      setProgress("");
+      onNotice({ kind: "err", text: message });
+    },
+  });
 
   async function handleConnect() {
     setBusy(true);
@@ -150,10 +121,12 @@ export function SimklCard({ onNotice, onChanged }: SimklCardProps) {
     window.location.assign(data.authorize_url);
   }
 
-  async function handleSync() {
+  async function handleSync(full = false) {
     setBusy(true);
     onNotice(null);
-    const { data, error } = await apiClient.POST("/api/simkl/sync");
+    const { data, error } = await apiClient.POST("/api/simkl/sync", {
+      body: full ? { full: true } : undefined,
+    });
     setBusy(false);
     if (error || !data) {
       onNotice({
@@ -266,9 +239,17 @@ export function SimklCard({ onNotice, onChanged }: SimklCardProps) {
               type="button"
               className="btn"
               disabled={busy || syncing || status.needs_reconnect}
-              onClick={() => void handleSync()}
+              onClick={() => void handleSync(false)}
             >
               Sync now
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || syncing || status.needs_reconnect}
+              onClick={() => void handleSync(true)}
+            >
+              Full resync
             </button>
             <button
               type="button"

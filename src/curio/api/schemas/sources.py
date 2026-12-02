@@ -40,6 +40,7 @@ class SourceOut(BaseModel):
 
 class SourceListResponse(BaseModel):
     sources: list[SourceOut]
+    active_import_job_id: UUID | None = None
 
 
 class SourcePreviewRequest(BaseModel):

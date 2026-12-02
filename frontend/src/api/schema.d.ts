@@ -990,6 +990,14 @@ export interface components {
             /** Sync Job Id */
             sync_job_id?: string | null;
         };
+        /** SimklSyncRequest */
+        SimklSyncRequest: {
+            /**
+             * Full
+             * @default false
+             */
+            full: boolean;
+        };
         /** SlotAssignRequest */
         SlotAssignRequest: {
             /** Preset Id */
@@ -1029,6 +1037,8 @@ export interface components {
         };
         /** SourceListResponse */
         SourceListResponse: {
+            /** Active Import Job Id */
+            active_import_job_id?: string | null;
             /** Sources */
             sources: components["schemas"]["SourceOut"][];
         };
@@ -1893,7 +1903,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SimklSyncRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -1902,6 +1916,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

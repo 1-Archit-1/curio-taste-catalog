@@ -341,22 +341,22 @@ async def pause_key_and_jobs(
     Simkl has no `user_api_keys` row: `simkl_sync.record_job_failure` owns setting
     `simkl_connections.needs_reconnect`, so for `KeyType.SIMKL` this only pauses queued Simkl jobs.
     """
-    if key_type is KeyType.SIMKL:
-        return await jobs_repo.pause_user_jobs_for_key(
-            session, user_id=user_id, key_type=key_type.value, reason=reason
+    if key_type is not KeyType.SIMKL:
+        await keys_repo.set_key_paused(
+            session,
+            user_id=user_id,
+            key_type=key_type.value,
+            reason=reason,
         )
-    await keys_repo.set_key_paused(
+    paused_ids = await jobs_repo.pause_user_jobs_for_key(
         session,
         user_id=user_id,
         key_type=key_type.value,
         reason=reason,
     )
-    return await jobs_repo.pause_user_jobs_for_key(
-        session,
-        user_id=user_id,
-        key_type=key_type.value,
-        reason=reason,
-    )
+    for job_id in paused_ids:
+        await jobs_repo.notify_job_event(session, job_id=job_id, event_id=None, status="paused")
+    return paused_ids
 
 
 async def resume_key_and_jobs(

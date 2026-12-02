@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { apiClient, extractErrorDetail } from "../api/client";
 import type { components } from "../api/schema";
+import { useJobEvents } from "../hooks/useJobEvents";
 import styles from "./CatalogsPage.module.css";
 
 type SlotOut = components["schemas"]["SlotOut"];
@@ -193,60 +194,27 @@ export function CatalogsPage() {
   const isJobActive =
     activeJobStatus === "queued" || activeJobStatus === "running";
 
-  useEffect(() => {
-    if (!activeJobId || !isJobActive) {
-      return;
-    }
-    if (typeof EventSource === "undefined") {
-      return;
-    }
-
-    // Stream live worker step events over SSE while the job is queued or running.
-    const source = new EventSource(`/api/jobs/${activeJobId}/events`);
-
-    const onStep = (event: MessageEvent<string>) => {
-      try {
-        const parsed = JSON.parse(event.data) as RunEventOut;
-        // Deduplicate by event ID in case the initial SSE replay overlaps with REST state.
-        setJobEvents((prev) =>
-          prev.some((ev) => ev.id === parsed.id) ? prev : [...prev, parsed],
-        );
-      } catch {
-        // Ignore malformed event payloads
+  useJobEvents({
+    jobId: isJobActive ? activeJobId : null,
+    onStep: (event) => {
+      // Deduplicate by event ID in case the initial SSE replay overlaps with REST state.
+      setJobEvents((prev) =>
+        prev.some((ev) => ev.id === event.id) ? prev : [...prev, event],
+      );
+    },
+    onTerminal: (job) => {
+      setActiveJob(job);
+      if (job.status === "succeeded" && selectedPresetId) {
+        void loadCandidates(selectedPresetId);
+      } else if (job.status === "paused") {
+        // Refresh settings so the TMDB key-paused banner appears immediately.
+        void refreshSettings();
       }
-    };
-
-    const onStatus = (event: MessageEvent<string>) => {
-      try {
-        const parsed = JSON.parse(event.data) as JobOut;
-        setActiveJob(parsed);
-        source.close();
-        if (parsed.status === "succeeded" && selectedPresetId) {
-          void loadCandidates(selectedPresetId);
-        } else if (parsed.status === "paused") {
-          // Refresh settings so the TMDB key-paused banner appears immediately.
-          void refreshSettings();
-        }
-      } catch {
-        source.close();
-      }
-    };
-
-    source.addEventListener("step", onStep as EventListener);
-    source.addEventListener("status", onStatus as EventListener);
-
-    return () => {
-      source.removeEventListener("step", onStep as EventListener);
-      source.removeEventListener("status", onStatus as EventListener);
-      source.close();
-    };
-  }, [
-    activeJobId,
-    isJobActive,
-    selectedPresetId,
-    loadCandidates,
-    refreshSettings,
-  ]);
+    },
+    onError: (message) => {
+      setRegenerateError(message);
+    },
+  });
 
   async function handleRegenerate() {
     if (!selectedPresetId) return;

@@ -1,9 +1,48 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App";
 import { AuthProvider } from "../auth/AuthContext";
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  readonly url: string;
+  closed = false;
+  private listeners = new Map<string, Set<EventListener>>();
+
+  constructor(url: string) {
+    this.url = url;
+    MockEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: EventListener) {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: EventListener) {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string, data?: unknown) {
+    const event =
+      data === undefined
+        ? new Event(type)
+        : new MessageEvent(type, { data: JSON.stringify(data) });
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -47,23 +86,6 @@ function syncJob(jobStatus: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-function jobStatus(
-  jobStatus: string,
-  events: Array<{ step: string; message: string }>,
-  extra: Record<string, unknown> = {},
-) {
-  return {
-    job: syncJob(jobStatus, extra),
-    run: null,
-    events: events.map((e, i) => ({
-      id: i + 1,
-      payload: null,
-      created_at: "2026-11-22T12:00:01Z",
-      ...e,
-    })),
-  };
-}
-
 const simklSource = {
   id: SIMKL_SOURCE_ID,
   kind: "simkl",
@@ -100,6 +122,8 @@ describe("SimklCard", () => {
   let sources: unknown[];
 
   beforeEach(() => {
+    MockEventSource.instances = [];
+    vi.stubGlobal("EventSource", MockEventSource);
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockReset();
     sources = [];
@@ -188,45 +212,96 @@ describe("SimklCard", () => {
     const user = userEvent.setup();
     routes["GET /api/simkl/connection"] = () => jsonResponse(status());
     sources = [simklSource];
-    routes["POST /api/simkl/sync"] = () => jsonResponse(syncJob("queued"), 202);
-    let polls = 0;
-    routes[`GET /api/jobs/${SYNC_JOB_ID}`] = () => {
-      polls += 1;
-      return polls === 1
-        ? jsonResponse(
-            jobStatus("running", [
-              { step: "plan", message: "Checking Simkl for changes" },
-            ]),
-          )
-        : jsonResponse(
-            jobStatus("succeeded", [
-              { step: "sync", message: "Simkl: 42 titles synced." },
-              { step: "completed", message: "Simkl synced." },
-            ]),
-          );
+    let syncBody = "unset";
+    routes["POST /api/simkl/sync"] = async (req) => {
+      syncBody = await req.text();
+      return jsonResponse(syncJob("queued"), 202);
     };
     renderSources();
     await screen.findByText("alice");
     expect(screen.getByText(/Last sync:/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sync now" }));
+    expect(syncBody).toBe("");
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const sse = MockEventSource.instances[0];
+    expect(sse.url).toBe(`/api/jobs/${SYNC_JOB_ID}/events`);
+
+    act(() => {
+      sse.emit("step", {
+        id: 1,
+        step: "plan",
+        message: "Checking Simkl for changes",
+        payload: null,
+        created_at: "2026-11-22T12:00:01Z",
+      });
+    });
     await screen.findByText("Syncing Simkl: Checking Simkl for changes");
     expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
-    await screen.findByText("Simkl: 42 titles synced.", {}, { timeout: 4000 });
+    expect(screen.getByRole("button", { name: "Full resync" })).toBeDisabled();
+
+    act(() => {
+      sse.emit("step", {
+        id: 2,
+        step: "sync",
+        message: "Simkl: 42 titles synced.",
+        payload: null,
+        created_at: "2026-11-22T12:00:02Z",
+      });
+      sse.emit("step", {
+        id: 3,
+        step: "completed",
+        message: "Simkl synced.",
+        payload: null,
+        created_at: "2026-11-22T12:00:02Z",
+      });
+      sse.emit("status", syncJob("succeeded"));
+    });
+
+    await screen.findByText("Simkl: 42 titles synced.");
+    expect(sse.closed).toBe(true);
     expect(screen.queryByText(/^Syncing Simkl/)).not.toBeInTheDocument();
     // The sources list and the card are loaded again when the job ends.
     await waitFor(() => expect(count("GET /api/sources")).toBe(2));
     await waitFor(() => expect(count("GET /api/simkl/connection")).toBe(2));
     expect(screen.getByRole("button", { name: "Sync now" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Full resync" })).toBeEnabled();
+  });
+
+  it("sends { full: true } when Full resync is clicked", async () => {
+    const user = userEvent.setup();
+    routes["GET /api/simkl/connection"] = () => jsonResponse(status());
+    const bodies: unknown[] = [];
+    routes["POST /api/simkl/sync"] = async (req) => {
+      bodies.push(await req.json());
+      return jsonResponse(syncJob("queued"), 202);
+    };
+    renderSources();
+    await user.click(
+      await screen.findByRole("button", { name: "Full resync" }),
+    );
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    expect(bodies).toEqual([{ full: true }]);
   });
 
   it("follows a sync that is already running when the page opens", async () => {
     routes["GET /api/simkl/connection"] = () =>
       jsonResponse(status({ sync_job_id: SYNC_JOB_ID, last_synced_at: null }));
-    routes[`GET /api/jobs/${SYNC_JOB_ID}`] = () =>
-      jsonResponse(
-        jobStatus("succeeded", [{ step: "sync", message: "Simkl: 3 titles." }]),
-      );
     renderSources();
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    const sse = MockEventSource.instances[0];
+    expect(sse.url).toBe(`/api/jobs/${SYNC_JOB_ID}/events`);
+
+    act(() => {
+      sse.emit("step", {
+        id: 1,
+        step: "sync",
+        message: "Simkl: 3 titles.",
+        payload: null,
+        created_at: "2026-11-22T12:00:01Z",
+      });
+      sse.emit("status", syncJob("succeeded"));
+    });
     await screen.findByText("Simkl: 3 titles.");
     expect(count("POST /api/simkl/sync")).toBe(0);
   });
@@ -235,15 +310,18 @@ describe("SimklCard", () => {
     const user = userEvent.setup();
     routes["GET /api/simkl/connection"] = () => jsonResponse(status());
     routes["POST /api/simkl/sync"] = () => jsonResponse(syncJob("queued"), 202);
-    routes[`GET /api/jobs/${SYNC_JOB_ID}`] = () =>
-      jsonResponse(
-        jobStatus("failed", [], {
+    renderSources();
+    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    act(() => {
+      MockEventSource.instances[0].emit(
+        "status",
+        syncJob("failed", {
           last_error:
             "Simkl's daily request limit for this account is used up.",
         }),
       );
-    renderSources();
-    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    });
     await screen.findByText(
       "Simkl sync failed: Simkl's daily request limit for this account is used up.",
     );
@@ -266,6 +344,7 @@ describe("SimklCard", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Reconnect to keep syncing/);
     expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Full resync" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Reconnect Simkl" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith(AUTHORIZE_URL));
   });
@@ -346,24 +425,14 @@ describe("SimklCard", () => {
     }
   });
 
-  it("lists the Simkl source with a fixed role and no Remove button", async () => {
+  it("does not render a redundant Simkl row in Your Taste Sources", async () => {
     routes["GET /api/simkl/connection"] = () => jsonResponse(status());
     sources = [simklSource];
     renderSources();
-    await screen.findByText("Simkl (@alice)");
-    // A fixed label, not a role dropdown (the other "Self" texts are <option>s).
-    expect(
-      screen
-        .getAllByText("Self (my history)")
-        .some((el) => el.tagName === "SPAN"),
-    ).toBe(true);
-    expect(
-      screen.queryByLabelText("Role for Simkl (@alice)"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Remove" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText(/Synced:/)).toBeInTheDocument();
-    expect(screen.getByText("42 items")).toBeInTheDocument();
+    await screen.findByText("alice");
+    await screen.findByText(/No taste sources yet\./);
+    expect(screen.queryByText("Simkl (@alice)")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Synced:/)).not.toBeInTheDocument();
+    expect(screen.queryByText("42 items")).not.toBeInTheDocument();
   });
 });

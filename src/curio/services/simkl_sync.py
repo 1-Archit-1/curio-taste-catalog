@@ -354,16 +354,6 @@ async def _sync_once(
     )
     if not updated:
         raise _ConnectionSuperseded
-    await emit_step(
-        "sync",
-        _summary(result),
-        {
-            "synced": result.synced,
-            "removed": result.removed,
-            "skipped_without_tmdb": result.skipped_without_tmdb,
-            "unchanged": result.unchanged,
-        },
-    )
     return result
 
 
@@ -401,7 +391,7 @@ async def run_sync_job(
     settings: Settings,
     job: Job,
     emit_step: EmitStep,
-) -> None:
+) -> tuple[str, str, dict[str, Any] | None] | None:
     """Handler for `simkl_sync` jobs."""
     client_id = settings.simkl_client_id
     secret = settings.simkl_client_secret
@@ -411,10 +401,10 @@ async def run_sync_job(
         session, user_id=job.user_id
     )
     if connection is None:
-        return
+        return None
     payload_grant_id = (job.payload or {}).get("grant_id")
     if payload_grant_id is not None and str(connection.grant_id) != str(payload_grant_id):
-        return
+        return None
     grant_id = connection.grant_id
     source_id = connection.source_id
     if connection.needs_reconnect:
@@ -436,7 +426,7 @@ async def run_sync_job(
                 )
                 refreshed = refreshed or refreshed_now
                 try:
-                    await _sync_once(
+                    result = await _sync_once(
                         session,
                         client,
                         token,
@@ -445,7 +435,16 @@ async def run_sync_job(
                         grant_id=grant_id,
                         emit_step=emit_step,
                     )
-                    return
+                    return (
+                        "sync",
+                        _summary(result),
+                        {
+                            "synced": result.synced,
+                            "removed": result.removed,
+                            "skipped_without_tmdb": result.skipped_without_tmdb,
+                            "unchanged": result.unchanged,
+                        },
+                    )
                 except SimklAuthError:
                     # An expired token the clock didn't predict: refresh once and try again.
                     # A rejection right after a refresh means the grant itself is gone.
@@ -454,7 +453,8 @@ async def run_sync_job(
                     await session.rollback()
         except _ConnectionSuperseded:
             await session.rollback()
-            return
+            return None
+    return None
 
 
 # --- Revocation -------------------------------------------------------------------------------
@@ -474,12 +474,13 @@ async def run_revoke_job(
     settings: Settings,
     job: Job,
     emit_step: EmitStep,
-) -> None:
+) -> tuple[str, str, dict[str, Any] | None] | None:
     """Handler for `simkl_revoke` jobs: revoke a sealed grant at Simkl, then delete the row.
 
     Simkl answers 200 whether or not anything was revoked, so a clean return is all the
     confirmation there is. A row that is already gone means an earlier attempt finished.
     """
+    del emit_step
     revocation_id = revocation_id_of(job)
     if revocation_id is None:
         raise SimklConfigError("The revoke job has no revocation.")
@@ -487,7 +488,7 @@ async def run_revoke_job(
         session, user_id=job.user_id, revocation_id=revocation_id
     )
     if revocation is None:
-        return
+        return None
     client_id = settings.simkl_client_id
     secret = settings.simkl_client_secret
     if not (client_id and secret):
@@ -504,7 +505,7 @@ async def run_revoke_job(
     async with SimklClient(client_id, secret.get_secret_value()) as client:
         await client.revoke(refresh_token)
     await simkl_repo.delete_revocation(session, user_id=job.user_id, revocation_id=revocation_id)
-    await emit_step("revoke", "Simkl access revoked.", None)
+    return ("revoke", "Simkl access revoked.", None)
 
 
 async def discard_revocation_for_job(session: AsyncSession, job: Job) -> None:

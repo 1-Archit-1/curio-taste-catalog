@@ -1,6 +1,13 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { apiClient, extractErrorDetail } from "../api/client";
 import type { components } from "../api/schema";
+import { useJobEvents } from "../hooks/useJobEvents";
 import { SimklCard } from "./SimklCard";
 import styles from "./SourcesPage.module.css";
 
@@ -23,15 +30,6 @@ const KIND_LABELS: Record<SourceOut["kind"], string> = {
   lb_list_csv: "List CSV",
   simkl: "Simkl",
 };
-
-/** How often the page asks for an import job's status. */
-const JOB_POLL_INTERVAL_MS = 2000;
-const TERMINAL_JOB_STATUSES = new Set([
-  "succeeded",
-  "failed",
-  "cancelled",
-  "paused",
-]);
 
 interface ImportProgress {
   jobId: string;
@@ -86,6 +84,7 @@ export function SourcesPage() {
     Record<string, MediaType>
   >({});
   const importJobId = importProgress?.jobId ?? null;
+  const previewReqIdRef = useRef(0);
 
   const loadAll = useCallback(async () => {
     const [sourcesRes, issuesRes] = await Promise.all([
@@ -97,6 +96,14 @@ export function SourcesPage() {
 
     if (sourcesRes.data) {
       setSources(sourcesRes.data.sources);
+      const activeImportId = sourcesRes.data.active_import_job_id;
+      if (activeImportId) {
+        setImportProgress((current) =>
+          current?.jobId === activeImportId
+            ? current
+            : { jobId: activeImportId, message: "Waiting for a worker..." },
+        );
+      }
     } else {
       setNotice({
         kind: "err",
@@ -121,36 +128,14 @@ export function SourcesPage() {
     void loadAll();
   }, [loadAll]);
 
-  // Follow the import job until it ends. The worker does the matching, so this can take minutes.
-  useEffect(() => {
-    if (!importJobId) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    async function poll() {
-      const { data, error } = await apiClient.GET("/api/jobs/{job_id}", {
-        params: { path: { job_id: importJobId as string } },
-      });
-      if (cancelled) return;
-      if (error || !data) {
-        setImportProgress(null);
-        setNotice({
-          kind: "err",
-          text: extractErrorDetail(error, "Could not check the import."),
-        });
-        return;
-      }
-      const { job } = data;
-      const events = data.events ?? [];
-      if (!TERMINAL_JOB_STATUSES.has(job.status)) {
-        const latest = events[events.length - 1];
-        setImportProgress({
-          jobId: job.id,
-          message: latest?.message ?? "Waiting for a worker...",
-        });
-        timer = setTimeout(() => void poll(), JOB_POLL_INTERVAL_MS);
-        return;
-      }
+  useJobEvents({
+    jobId: importJobId,
+    onStep: (event) => {
+      setImportProgress((prev) =>
+        prev ? { ...prev, message: event.message } : prev,
+      );
+    },
+    onTerminal: (job, events) => {
       setImportProgress(null);
       if (job.status === "succeeded") {
         const counts = events.find((e) => e.step === "import")?.payload as
@@ -171,24 +156,24 @@ export function SourcesPage() {
             : `Import ${job.status}.`,
         });
       }
-      await loadAll();
-    }
-
-    void poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [importJobId, loadAll]);
+      void loadAll();
+    },
+    onError: (message) => {
+      setImportProgress(null);
+      setNotice({ kind: "err", text: message });
+    },
+  });
 
   async function runPreview(inputText: string) {
     const cleaned = inputText.trim();
     if (!cleaned) return;
+    const reqId = ++previewReqIdRef.current;
     setPreviewing(true);
     setNotice(null);
     const { data, error } = await apiClient.POST("/api/sources/preview", {
       body: { input: cleaned },
     });
+    if (reqId !== previewReqIdRef.current) return;
     setPreviewing(false);
     if (error || !data) {
       setPreview(null);
@@ -373,6 +358,8 @@ export function SourcesPage() {
     await loadAll();
   }
 
+  const visibleSources = sources.filter((src) => src.kind !== "simkl");
+
   return (
     <div>
       {notice && (
@@ -399,10 +386,12 @@ export function SourcesPage() {
             placeholder="https://letterboxd.com/alice/ or alice"
             value={sourceInput}
             onChange={(e) => {
-              const next = e.target.value;
-              setSourceInput(next);
-              if (looksLikeLetterboxdUrl(next) && !previewing) {
-                void runPreview(next);
+              setSourceInput(e.target.value);
+            }}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData("text");
+              if (looksLikeLetterboxdUrl(pasted)) {
+                void runPreview(pasted);
               }
             }}
           />
@@ -510,14 +499,14 @@ export function SourcesPage() {
         <h2>Your Taste Sources</h2>
         {loading ? (
           <p className="subtitle">Loading sources...</p>
-        ) : sources.length === 0 ? (
+        ) : visibleSources.length === 0 ? (
           <p className={styles.emptyState}>
             No taste sources yet. Add a Letterboxd RSS feed or upload an export
             ZIP above.
           </p>
         ) : (
           <div>
-            {sources.map((src) => (
+            {visibleSources.map((src) => (
               <div key={src.id} className={styles.sourceRow}>
                 <div className={styles.sourceInfo}>
                   <div className={styles.sourceTitleRow}>
@@ -531,9 +520,7 @@ export function SourcesPage() {
                     <span>
                       {src.kind === "lb_diary_rss"
                         ? "Refreshed: "
-                        : src.kind === "simkl"
-                          ? "Synced: "
-                          : "Imported: "}
+                        : "Imported: "}
                       {formatDate(src.last_refreshed_at)}
                     </span>
                   </div>
@@ -543,28 +530,23 @@ export function SourcesPage() {
                 </div>
 
                 <div className={styles.sourceActions}>
-                  {src.kind === "simkl" ? (
-                    // A Simkl account is always the user's own history.
-                    <span className={styles.kindBadge}>Self (my history)</span>
-                  ) : (
-                    <select
-                      aria-label={`Role for ${src.label}`}
-                      value={src.role}
-                      disabled={busySourceId === src.id}
-                      onChange={(e) =>
-                        void handleRoleChange(
-                          src.id,
-                          e.target.value as SourceRole,
-                        )
-                      }
-                    >
-                      {ROLE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                  <select
+                    aria-label={`Role for ${src.label}`}
+                    value={src.role}
+                    disabled={busySourceId === src.id}
+                    onChange={(e) =>
+                      void handleRoleChange(
+                        src.id,
+                        e.target.value as SourceRole,
+                      )
+                    }
+                  >
+                    {ROLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                   {src.kind === "lb_diary_rss" && (
                     <button
                       type="button"
@@ -575,16 +557,14 @@ export function SourcesPage() {
                       Refresh
                     </button>
                   )}
-                  {src.kind !== "simkl" && (
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      disabled={busySourceId === src.id}
-                      onClick={() => void handleRemove(src.id)}
-                    >
-                      Remove
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busySourceId === src.id}
+                    onClick={() => void handleRemove(src.id)}
+                  >
+                    Remove
+                  </button>
                 </div>
               </div>
             ))}

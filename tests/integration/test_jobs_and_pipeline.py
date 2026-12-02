@@ -1737,6 +1737,146 @@ async def test_pausing_a_key_pauses_only_queued_jobs_not_other_running_jobs(
     assert still_running is not None and still_running.status == "running"
 
 
+async def test_pause_key_and_jobs_notifies_job_events_and_closes_sse_streams(
+    committed_client: httpx.AsyncClient,
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+) -> None:
+    from tests.integration.simkl_support import seed_connection
+
+    provisioned, _, running_job = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "pause_sse_user"
+    )
+    assert running_job is not None
+    user_id = provisioned.user.id
+    await seed_connection(audit_session_factory, keypair, user_id)
+    async with audit_session_factory() as s:
+        other_preset = await catalogs_service.create_preset(
+            s, user_id=user_id, name="Sibling Preset", media_type="series"
+        )
+        sibling_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=other_preset.id
+        )
+        simkl_job = await jobs_service.enqueue_job(s, user_id=user_id, job_kind="simkl_sync")
+        # Claim running_job so only sibling_job is queued for TMDB.
+        claimed = await jobs_repo.claim_next_job(s, worker_id="w1", lease_seconds=60)
+        assert claimed is not None and claimed.job.id == running_job.id
+        await s.commit()
+
+    await _login_client(committed_client, provisioned.login_token)
+    hub = JobEventHub(migrated_database_url)
+    await hub.start()
+    try:
+        async with asyncio.timeout(10):
+            await hub.wait_listening()
+        async with (
+            hub.subscribe(sibling_job.id) as sibling_wake,
+            hub.subscribe(simkl_job.id) as simkl_wake,
+        ):
+            for q in (sibling_wake, simkl_wake):
+                while not q.empty():
+                    q.get_nowait()
+
+            stream_task = asyncio.create_task(
+                committed_client.get(f"/api/jobs/{sibling_job.id}/events")
+            )
+            await asyncio.sleep(0.3)
+
+            async with audit_session_factory() as s:
+                paused_tmdb = await keys_service.pause_key_and_jobs(
+                    s, user_id=user_id, key_type=KeyType.TMDB, reason="TMDB rejected key"
+                )
+                paused_simkl = await keys_service.pause_key_and_jobs(
+                    s, user_id=user_id, key_type=KeyType.SIMKL, reason="Simkl rejected token"
+                )
+                await s.commit()
+
+            assert paused_tmdb == [sibling_job.id]
+            assert paused_simkl == [simkl_job.id]
+
+            async with asyncio.timeout(5):
+                assert await sibling_wake.get() == {
+                    "job_id": str(sibling_job.id),
+                    "event_id": None,
+                    "status": "paused",
+                }
+                assert await simkl_wake.get() == {
+                    "job_id": str(simkl_job.id),
+                    "event_id": None,
+                    "status": "paused",
+                }
+                resp = await stream_task
+
+            assert resp.status_code == 200
+            frames = _parse_sse(resp.content)
+            assert len(frames) == 1
+            assert frames[0]["event"] == "status"
+            assert frames[0]["data"]["status"] == "paused"
+            assert frames[0]["data"]["paused_reason"] == "TMDB rejected key"
+    finally:
+        async with asyncio.timeout(5):
+            await hub.stop()
+
+
+async def test_heartbeat_lease_loss_cancels_running_handler_early(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provisioned, _, job = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "heartbeat_cancel_user"
+    )
+    assert job is not None
+    started = asyncio.Event()
+    cancelled = False
+    completed = False
+
+    async def behaviour(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
+        nonlocal cancelled, completed
+        started.set()
+        try:
+            await asyncio.sleep(30)
+            completed = True
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    _stub_starter(monkeypatch, behaviour)
+    settings = _worker_settings(migrated_database_url, keypair).model_copy(
+        update={"job_lease_seconds": 0.3}
+    )
+
+    task_a = asyncio.create_task(
+        jobs_service.process_one_job(
+            audit_session_factory,
+            settings=settings,
+            rate_limiter=RateLimiter(1000),
+            worker_id="A",
+        )
+    )
+    async with asyncio.timeout(5):
+        await started.wait()
+
+    # Worker B takes over ownership while A's handler is still blocked.
+    async with audit_session_factory() as s:
+        await s.execute(
+            update(Job)
+            .where(Job.id == job.id)
+            .values(claimed_by="B", lease_expires_at=func.now() + timedelta(seconds=60))
+        )
+        await s.commit()
+
+    async with asyncio.timeout(5):
+        assert await task_a is True
+
+    assert cancelled is True
+    assert completed is False
+
+
 # --- Worker loop ------------------------------------------------------------------------------
 
 
