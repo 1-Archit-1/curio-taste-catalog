@@ -1,4 +1,12 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +75,10 @@ function importJob(status: string, extra: Record<string, unknown> = {}) {
     finished_at: null,
     ...extra,
   };
+}
+
+async function openTab(name: "Overview" | "Letterboxd" | "Simkl") {
+  await userEvent.click(await screen.findByRole("tab", { name }));
 }
 
 function renderSourcesApp() {
@@ -286,6 +298,7 @@ describe("SourcesPage", () => {
     expect(screen.getByText("Import Issues (2)")).toBeInTheDocument();
 
     // Preview and add a new RSS source
+    await openTab("Letterboxd");
     const input = screen.getByLabelText("Letterboxd profile URL or username");
     await user.type(input, "bob");
     await user.click(screen.getByRole("button", { name: "Preview" }));
@@ -294,6 +307,7 @@ describe("SourcesPage", () => {
     await screen.findByText("Added Letterboxd RSS (@bob) (2 items).");
 
     // Update role on alice's source
+    await openTab("Overview");
     const aliceRole = screen.getByLabelText("Role for Letterboxd RSS (@alice)");
     await user.selectOptions(aliceRole, "taste");
     await waitFor(() => {
@@ -306,6 +320,7 @@ describe("SourcesPage", () => {
     await screen.findByText("Refreshed Letterboxd RSS (@alice) (15 items).");
 
     // Upload a ZIP
+    await openTab("Letterboxd");
     const fileInput = screen.getByLabelText("Letterboxd export ZIP file");
     const zipFile = new File(
       [new Uint8Array([80, 75, 5, 6])],
@@ -360,6 +375,7 @@ describe("SourcesPage", () => {
     });
 
     // Resolve first issue via candidate button
+    await openTab("Overview");
     await user.click(
       screen.getByRole("button", { name: /Pick: The Matrix \(1999\) — #603/ }),
     );
@@ -410,6 +426,7 @@ describe("SourcesPage", () => {
     const file = new File([new Uint8Array([80, 75, 5, 6])], "letterboxd.zip", {
       type: "application/zip",
     });
+    await openTab("Letterboxd");
     await user.upload(
       screen.getByLabelText("Letterboxd export ZIP file"),
       file,
@@ -514,6 +531,7 @@ describe("SourcesPage", () => {
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
     const sse = MockEventSource.instances[0];
     expect(sse.url).toBe(`/api/jobs/${IMPORT_JOB_ID}/events`);
+    await openTab("Letterboxd");
     expect(
       await screen.findByText("Importing: Waiting for a worker..."),
     ).toBeInTheDocument();
@@ -567,6 +585,7 @@ describe("SourcesPage", () => {
       },
     });
     renderSourcesApp();
+    await openTab("Letterboxd");
 
     const input = await screen.findByLabelText(
       "Letterboxd profile URL or username",
@@ -790,31 +809,62 @@ describe("SourcesPage", () => {
     expect(prioritySection).toBeInTheDocument();
 
     // Movies is active by default: #1 Simkl (alice), #2 Letterboxd RSS (@alice).
-    const moveUpButtons = screen.getAllByRole("button", { name: "Move up" });
-    const moveDownButtons = screen.getAllByRole("button", {
-      name: "Move down",
+    expect(screen.getByRole("tab", { name: "Movies" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText(/Ordering for/).textContent).toContain(
+      "Series currently use the same order.",
+    );
+    const moviesList = screen.getByRole("list", {
+      name: "Movies priority order",
     });
-    expect(moveUpButtons[0]).toBeDisabled();
-    expect(moveDownButtons[0]).toBeEnabled();
-    expect(moveUpButtons[1]).toBeEnabled();
-    expect(moveDownButtons[1]).toBeDisabled();
+    const labels = () =>
+      within(moviesList)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(within(moviesList).queryByText("Move up")).not.toBeInTheDocument();
 
-    // Move Letterboxd RSS (@alice) up in Movies scope.
-    await user.click(moveUpButtons[1]);
+    // Drag Letterboxd RSS (@alice) above Simkl in the Movies scope.
+    const rows = within(moviesList).getAllByRole("listitem");
+    const dataTransfer = {
+      setData: () => {},
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    fireEvent.dragStart(rows[1], { dataTransfer });
+    fireEvent.dragOver(rows[0], { dataTransfer });
+    fireEvent.drop(rows[0], { dataTransfer });
     await waitFor(() => {
       expect(putBodies).toEqual([
         { scope: "movie", source_ids: [rssId, simklId] },
       ]);
     });
+    await waitFor(() =>
+      expect(labels()[0]).toContain("Letterboxd RSS (@alice)"),
+    );
+    expect(screen.getByText(/Ordering for/).textContent).toContain(
+      "Series use a different order.",
+    );
 
-    // Switch to Series scope: still [simklId, rssId] until reordered there.
-    await user.click(screen.getByRole("button", { name: "Series" }));
-    expect(screen.getByRole("button", { name: "Series" })).toHaveAttribute(
-      "aria-pressed",
+    // Switch to Series: it is clearly labelled and still has the old order.
+    await user.click(screen.getByRole("tab", { name: "Series" }));
+    expect(screen.getByRole("tab", { name: "Series" })).toHaveAttribute(
+      "aria-selected",
       "true",
     );
-    // Move Simkl down in Series scope.
-    await user.click(screen.getAllByRole("button", { name: "Move down" })[0]);
+    const seriesList = screen.getByRole("list", {
+      name: "Series priority order",
+    });
+    expect(
+      within(seriesList).getAllByRole("listitem")[0].textContent,
+    ).toContain("Simkl (alice)");
+
+    // Keyboard: ArrowDown on the Simkl handle moves it down in Series.
+    const handle = within(seriesList).getByRole("button", {
+      name: "Reorder Simkl (alice)",
+    });
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
     await waitFor(() => {
       expect(putBodies).toEqual([
         { scope: "movie", source_ids: [rssId, simklId] },

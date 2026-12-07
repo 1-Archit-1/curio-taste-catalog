@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSearchParams } from "react-router";
 import { apiClient, extractErrorDetail } from "../api/client";
 import type { components } from "../api/schema";
 import { useJobEvents } from "../hooks/useJobEvents";
@@ -27,12 +28,25 @@ const ROLE_OPTIONS: Array<{ value: SourceRole; label: string }> = [
   { value: "candidates", label: "Candidates (pool)" },
 ];
 
+const SCOPE_LABELS: Record<PriorityScope, string> = {
+  movie: "Movies",
+  series: "Series",
+};
+
 const KIND_LABELS: Record<SourceOut["kind"], string> = {
   lb_diary_rss: "Diary RSS",
   lb_profile_csv: "Profile ZIP",
   lb_list_csv: "List CSV",
   simkl: "Simkl",
 };
+
+type TabId = "overview" | "letterboxd" | "simkl";
+
+const TABS: Array<{ id: TabId; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "letterboxd", label: "Letterboxd" },
+  { id: "simkl", label: "Simkl" },
+];
 
 interface ImportProgress {
   jobId: string;
@@ -66,6 +80,11 @@ function normalizePriorities(p: SelfPrioritiesOut | undefined): {
 }
 
 export function SourcesPage() {
+  // Simkl's OAuth callback returns with ?simkl=..., which only the Simkl tab handles.
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<TabId>(() =>
+    searchParams.has("simkl") ? "simkl" : "overview",
+  );
   const [sources, setSources] = useState<SourceOut[]>([]);
   const [selfPriorities, setSelfPriorities] = useState<{
     movie: string[];
@@ -76,6 +95,9 @@ export function SourcesPage() {
   });
   const [priorityScope, setPriorityScope] = useState<PriorityScope>("movie");
   const [savingPriority, setSavingPriority] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [justMovedId, setJustMovedId] = useState<string | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [issues, setIssues] = useState<ImportIssueOut[]>([]);
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -402,14 +424,14 @@ export function SourcesPage() {
     .map((id) => selfById.get(id))
     .filter((src): src is SourceOut => src !== undefined);
 
-  async function handleMovePriority(index: number, delta: -1 | 1) {
-    const target = index + delta;
-    if (target < 0 || target >= orderedSelfIds.length) return;
-    const nextOrder = [...orderedSelfIds];
-    [nextOrder[index], nextOrder[target]] = [
-      nextOrder[target],
-      nextOrder[index],
-    ];
+  async function savePriority(nextOrder: string[], movedId?: string) {
+    const previous = selfPriorities;
+    // Show the new order immediately; the server response (or a rollback) follows.
+    setSelfPriorities({ ...previous, [priorityScope]: nextOrder });
+    if (movedId) {
+      setJustMovedId(movedId);
+      window.setTimeout(() => setJustMovedId(null), 700);
+    }
     setSavingPriority(true);
     setNotice(null);
     const { data, error } = await apiClient.PUT("/api/sources/priority", {
@@ -417,6 +439,7 @@ export function SourcesPage() {
     });
     setSavingPriority(false);
     if (error || !data) {
+      setSelfPriorities(previous);
       setNotice({
         kind: "err",
         text: extractErrorDetail(
@@ -430,7 +453,35 @@ export function SourcesPage() {
     setSelfPriorities(normalizePriorities(data.self_priorities));
   }
 
-  const visibleSources = sources.filter((src) => src.kind !== "simkl");
+  /** Move `id` so it ends up at `target` (an index in the current order). */
+  async function moveSource(id: string, target: number) {
+    const from = orderedSelfIds.indexOf(id);
+    if (from === -1 || target < 0 || target >= orderedSelfIds.length) return;
+    if (from === target) return;
+    const nextOrder = orderedSelfIds.filter((x) => x !== id);
+    nextOrder.splice(target, 0, id);
+    await savePriority(nextOrder, id);
+  }
+
+  function endDrag() {
+    setDragId(null);
+    setDropIndex(null);
+  }
+
+  const otherScope: PriorityScope =
+    priorityScope === "movie" ? "series" : "movie";
+  const sameOrderInBothScopes = (() => {
+    const order = (scope: PriorityScope) => {
+      const ids = selfPriorities[scope].filter((id) => selfById.has(id));
+      return [
+        ...ids,
+        ...selfSources.map((s) => s.id).filter((id) => !ids.includes(id)),
+      ];
+    };
+    const a = order("movie");
+    const b = order("series");
+    return a.length === b.length && a.every((id, i) => id === b[i]);
+  })();
 
   return (
     <div>
@@ -443,69 +494,458 @@ export function SourcesPage() {
         </div>
       )}
 
-      <SimklCard onNotice={setNotice} onChanged={reloadSources} />
-      <section className="card">
-        <h2>Add Letterboxd RSS Source</h2>
-        <p className="subtitle">
-          Paste a Letterboxd profile URL or username to preview recent diary
-          entries and subscribe.
-        </p>
-        <form className="row" onSubmit={(e) => void handlePreviewSubmit(e)}>
-          <input
-            type="text"
-            className="grow"
-            aria-label="Letterboxd profile URL or username"
-            placeholder="https://letterboxd.com/alice/ or alice"
-            value={sourceInput}
-            onChange={(e) => {
-              setSourceInput(e.target.value);
-            }}
-            onPaste={(e) => {
-              const pasted = e.clipboardData.getData("text");
-              if (looksLikeLetterboxdUrl(pasted)) {
-                void runPreview(pasted);
-              }
-            }}
-          />
+      <div
+        className={styles.tabBar}
+        role="tablist"
+        aria-label="Taste source sections"
+      >
+        {TABS.map((t) => (
           <button
-            type="submit"
-            className="btn"
-            disabled={previewing || !sourceInput.trim()}
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`sources-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`sources-panel-${t.id}`}
+            className={tab === t.id ? styles.tabActive : styles.tab}
+            onClick={() => setTab(t.id)}
           >
-            {previewing ? "Previewing..." : "Preview"}
+            {t.label}
           </button>
-        </form>
+        ))}
+      </div>
 
-        {preview && (
-          <div className={styles.previewBox}>
-            <div className="row">
-              <strong>{preview.label}</strong>
-              <span className={styles.kindBadge}>
-                {preview.entry_count} recent entries
-              </span>
-            </div>
-            {preview.recent_titles.length > 0 && (
-              <ul className={styles.previewList}>
-                {preview.recent_titles.map((item) => (
-                  <li
-                    key={`${item.tmdb_id ?? item.title}-${item.year ?? ""}-${item.watched_at ?? ""}`}
+      {tab === "overview" && (
+        <div
+          role="tabpanel"
+          id="sources-panel-overview"
+          aria-labelledby="sources-tab-overview"
+        >
+          <section className="card">
+            <h2>Your Taste Sources</h2>
+            {loading ? (
+              <p className="subtitle">Loading sources...</p>
+            ) : sources.length === 0 ? (
+              <p className={styles.emptyState}>
+                No taste sources yet. Add a Letterboxd RSS feed or export ZIP on
+                the Letterboxd tab, or connect Simkl on the Simkl tab.
+              </p>
+            ) : (
+              <div>
+                {sources.map((src) => (
+                  <div key={src.id} className={styles.sourceRow}>
+                    <div className={styles.sourceInfo}>
+                      <div className={styles.sourceTitleRow}>
+                        <strong>{src.label}</strong>
+                        <span className={styles.kindBadge}>
+                          {KIND_LABELS[src.kind]}
+                        </span>
+                      </div>
+                      <div className={styles.sourceMeta}>
+                        <span>{src.item_count} items</span>
+                        <span>
+                          {src.kind === "lb_diary_rss"
+                            ? "Refreshed: "
+                            : "Imported: "}
+                          {formatDate(src.last_refreshed_at)}
+                        </span>
+                      </div>
+                      {src.last_error && (
+                        <span className={styles.errorText}>
+                          {src.last_error}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className={styles.sourceActions}>
+                      {src.kind === "simkl" ? (
+                        <>
+                          <span className={styles.kindBadge}>
+                            {
+                              ROLE_OPTIONS.find((o) => o.value === src.role)
+                                ?.label
+                            }
+                          </span>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setTab("simkl")}
+                          >
+                            Manage in Simkl tab
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <select
+                            aria-label={`Role for ${src.label}`}
+                            value={src.role}
+                            disabled={busySourceId === src.id}
+                            onChange={(e) =>
+                              void handleRoleChange(
+                                src.id,
+                                e.target.value as SourceRole,
+                              )
+                            }
+                          >
+                            {ROLE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          {src.kind === "lb_diary_rss" && (
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={busySourceId === src.id}
+                              onClick={() => void handleRefresh(src.id)}
+                            >
+                              Refresh
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            disabled={busySourceId === src.id}
+                            onClick={() => void handleRemove(src.id)}
+                          >
+                            Remove
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {selfSources.length >= 2 && (
+            <section className="card" aria-label="Watch History Priority">
+              <h2>Watch History Priority</h2>
+              <p className="subtitle">
+                When multiple self sources have the same title, higher priority
+                wins status and rating. Missing ratings are filled from lower
+                sources, and the latest watch date is kept.
+              </p>
+              <div
+                className={styles.scopeTabs}
+                role="tablist"
+                aria-label="Priority scope"
+              >
+                {(["movie", "series"] as const).map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    role="tab"
+                    aria-selected={priorityScope === scope}
+                    className={
+                      priorityScope === scope
+                        ? styles.scopeActive
+                        : styles.scope
+                    }
+                    onClick={() => setPriorityScope(scope)}
                   >
-                    {item.title}
-                    {item.year ? ` (${item.year})` : ""}
-                    {item.rating !== null && item.rating !== undefined
-                      ? ` — ${formatStars(item.rating)}`
-                      : ""}
+                    {SCOPE_LABELS[scope]}
+                  </button>
+                ))}
+              </div>
+              <p className={styles.scopeStatus} aria-live="polite">
+                Ordering for <strong>{SCOPE_LABELS[priorityScope]}</strong>.{" "}
+                {sameOrderInBothScopes
+                  ? `${SCOPE_LABELS[otherScope]} currently use the same order.`
+                  : `${SCOPE_LABELS[otherScope]} use a different order.`}{" "}
+                Drag the handle to reorder.
+              </p>
+              <ol
+                className={styles.priorityList}
+                aria-label={`${SCOPE_LABELS[priorityScope]} priority order`}
+              >
+                {orderedSelfSources.map((src, idx) => (
+                  <li
+                    key={src.id}
+                    className={[
+                      styles.priorityRow,
+                      dragId === src.id ? styles.dragging : "",
+                      dragId !== null && dropIndex === idx && dragId !== src.id
+                        ? orderedSelfIds.indexOf(dragId) < idx
+                          ? styles.dropBelow
+                          : styles.dropAbove
+                        : "",
+                      justMovedId === src.id ? styles.justMoved : "",
+                    ].join(" ")}
+                    draggable={!savingPriority}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("text/plain", src.id);
+                      setDragId(src.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (dragId === null) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setDropIndex(idx);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const id = dragId;
+                      endDrag();
+                      if (id) void moveSource(id, idx);
+                    }}
+                    onDragEnd={endDrag}
+                  >
+                    <button
+                      type="button"
+                      className={styles.dragHandle}
+                      aria-label={`Reorder ${src.label}`}
+                      disabled={savingPriority}
+                      onKeyDown={(e) => {
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          void moveSource(src.id, idx - 1);
+                        } else if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          void moveSource(src.id, idx + 1);
+                        }
+                      }}
+                    >
+                      ⋮⋮
+                    </button>
+                    <span className={styles.rankBadge}>#{idx + 1}</span>
+                    <strong>{src.label}</strong>
+                    <span className={styles.kindBadge}>
+                      {KIND_LABELS[src.kind]}
+                    </span>
                   </li>
                 ))}
-              </ul>
+              </ol>
+            </section>
+          )}
+
+          <section className="card">
+            <h2>Import Issues ({pendingCount})</h2>
+            <p className="subtitle">
+              Low-confidence or unmatched export rows. Pick a TMDB candidate,
+              enter a TMDB ID, or dismiss.
+            </p>
+            {issues.length === 0 ? (
+              <p className={styles.emptyState}>No pending import issues.</p>
+            ) : (
+              <div>
+                {issues.map((issue) => (
+                  <div key={issue.id} className={styles.issueCard}>
+                    <div className={styles.issueHeader}>
+                      <div>
+                        <strong>{issue.raw_title}</strong>
+                        {issue.raw_year ? ` (${issue.raw_year})` : ""}
+                        <span
+                          className={styles.kindBadge}
+                          style={{ marginLeft: 8 }}
+                        >
+                          {issue.item_kind}
+                        </span>
+                      </div>
+                      <span className={styles.sourceMeta}>
+                        {issue.confidence !== null &&
+                        issue.confidence !== undefined
+                          ? `Confidence: ${Math.round(issue.confidence * 100)}%`
+                          : "Unmatched"}
+                      </span>
+                    </div>
+
+                    {issue.candidate_matches.length > 0 && (
+                      <div className={styles.candidateList}>
+                        {issue.candidate_matches.map((cand) => (
+                          <button
+                            key={`${cand.media_type}-${cand.tmdb_id}`}
+                            type="button"
+                            className="btn"
+                            disabled={busyIssueId === issue.id}
+                            onClick={() =>
+                              void handleResolveIssue(
+                                issue.id,
+                                cand.tmdb_id,
+                                cand.media_type,
+                              )
+                            }
+                          >
+                            Pick: {cand.name}
+                            {cand.year ? ` (${cand.year})` : ""} — #
+                            {cand.tmdb_id}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className={styles.manualResolve}>
+                      <input
+                        type="number"
+                        min={1}
+                        className={styles.tmdbInput}
+                        aria-label={`TMDB ID for ${issue.raw_title}`}
+                        placeholder="TMDB ID"
+                        value={manualTmdbIds[issue.id] ?? ""}
+                        onChange={(e) =>
+                          setManualTmdbIds((prev) => ({
+                            ...prev,
+                            [issue.id]: e.target.value,
+                          }))
+                        }
+                      />
+                      <select
+                        aria-label={`Type for ${issue.raw_title}`}
+                        value={manualMediaTypes[issue.id] ?? "movie"}
+                        onChange={(e) =>
+                          setManualMediaTypes((prev) => ({
+                            ...prev,
+                            [issue.id]: e.target.value as MediaType,
+                          }))
+                        }
+                      >
+                        <option value="movie">Movie</option>
+                        <option value="series">Series</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={
+                          busyIssueId === issue.id ||
+                          !(manualTmdbIds[issue.id] ?? "").trim()
+                        }
+                        onClick={() =>
+                          void handleResolveIssue(
+                            issue.id,
+                            Number(manualTmdbIds[issue.id]),
+                            manualMediaTypes[issue.id] ?? "movie",
+                          )
+                        }
+                      >
+                        Resolve
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busyIssueId === issue.id}
+                        onClick={() => void handleDismissIssue(issue.id)}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-            <div className="row">
-              <label htmlFor="add-rss-role">Role</label>
+          </section>
+        </div>
+      )}
+
+      {tab === "letterboxd" && (
+        <div
+          role="tabpanel"
+          id="sources-panel-letterboxd"
+          aria-labelledby="sources-tab-letterboxd"
+        >
+          <section className="card">
+            <h2>Add Letterboxd RSS Source</h2>
+            <p className="subtitle">
+              Paste a Letterboxd profile URL or username to preview recent diary
+              entries and subscribe.
+            </p>
+            <form className="row" onSubmit={(e) => void handlePreviewSubmit(e)}>
+              <input
+                type="text"
+                className="grow"
+                aria-label="Letterboxd profile URL or username"
+                placeholder="https://letterboxd.com/alice/ or alice"
+                value={sourceInput}
+                onChange={(e) => {
+                  setSourceInput(e.target.value);
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData("text");
+                  if (looksLikeLetterboxdUrl(pasted)) {
+                    void runPreview(pasted);
+                  }
+                }}
+              />
+              <button
+                type="submit"
+                className="btn"
+                disabled={previewing || !sourceInput.trim()}
+              >
+                {previewing ? "Previewing..." : "Preview"}
+              </button>
+            </form>
+
+            {preview && (
+              <div className={styles.previewBox}>
+                <div className="row">
+                  <strong>{preview.label}</strong>
+                  <span className={styles.kindBadge}>
+                    {preview.entry_count} recent entries
+                  </span>
+                </div>
+                {preview.recent_titles.length > 0 && (
+                  <ul className={styles.previewList}>
+                    {preview.recent_titles.map((item) => (
+                      <li
+                        key={`${item.tmdb_id ?? item.title}-${item.year ?? ""}-${item.watched_at ?? ""}`}
+                      >
+                        {item.title}
+                        {item.year ? ` (${item.year})` : ""}
+                        {item.rating !== null && item.rating !== undefined
+                          ? ` — ${formatStars(item.rating)}`
+                          : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="row">
+                  <label htmlFor="add-rss-role">Role</label>
+                  <select
+                    id="add-rss-role"
+                    aria-label="New source role"
+                    value={addRole}
+                    onChange={(e) => setAddRole(e.target.value as SourceRole)}
+                  >
+                    {ROLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={adding}
+                    onClick={() => void handleAddSource()}
+                  >
+                    {adding ? "Adding..." : "Add source"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Import Letterboxd Export ZIP</h2>
+            <p className="subtitle">
+              Upload the ZIP downloaded from your Letterboxd account settings
+              (watched, ratings, diary, watchlist, and lists). It is matched in
+              the background and needs your TMDB key. Importing again replaces
+              what the earlier export added.
+            </p>
+            <form className="row" onSubmit={(e) => void handleZipImport(e)}>
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                aria-label="Letterboxd export ZIP file"
+                onChange={(e) => setZipFile(e.target.files?.[0] ?? null)}
+              />
               <select
-                id="add-rss-role"
-                aria-label="New source role"
-                value={addRole}
-                onChange={(e) => setAddRole(e.target.value as SourceRole)}
+                aria-label="Export ZIP role"
+                value={zipRole}
+                onChange={(e) => setZipRole(e.target.value as SourceRole)}
               >
                 {ROLE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -514,312 +954,31 @@ export function SourcesPage() {
                 ))}
               </select>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-primary"
-                disabled={adding}
-                onClick={() => void handleAddSource()}
+                disabled={!zipFile || uploadingZip || importJobId !== null}
               >
-                {adding ? "Adding..." : "Add source"}
+                {uploadingZip ? "Uploading..." : "Import ZIP"}
               </button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Import Letterboxd Export ZIP</h2>
-        <p className="subtitle">
-          Upload the ZIP downloaded from your Letterboxd account settings
-          (watched, ratings, diary, watchlist, and lists). It is matched in the
-          background and needs your TMDB key. Importing again replaces what the
-          earlier export added.
-        </p>
-        <form className="row" onSubmit={(e) => void handleZipImport(e)}>
-          <input
-            type="file"
-            accept=".zip,application/zip"
-            aria-label="Letterboxd export ZIP file"
-            onChange={(e) => setZipFile(e.target.files?.[0] ?? null)}
-          />
-          <select
-            aria-label="Export ZIP role"
-            value={zipRole}
-            onChange={(e) => setZipRole(e.target.value as SourceRole)}
-          >
-            {ROLE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={!zipFile || uploadingZip || importJobId !== null}
-          >
-            {uploadingZip ? "Uploading..." : "Import ZIP"}
-          </button>
-        </form>
-        {importProgress && (
-          <p className="subtitle" role="status">
-            Importing: {importProgress.message}
-          </p>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Your Taste Sources</h2>
-        {loading ? (
-          <p className="subtitle">Loading sources...</p>
-        ) : visibleSources.length === 0 ? (
-          <p className={styles.emptyState}>
-            No taste sources yet. Add a Letterboxd RSS feed or upload an export
-            ZIP above.
-          </p>
-        ) : (
-          <div>
-            {visibleSources.map((src) => (
-              <div key={src.id} className={styles.sourceRow}>
-                <div className={styles.sourceInfo}>
-                  <div className={styles.sourceTitleRow}>
-                    <strong>{src.label}</strong>
-                    <span className={styles.kindBadge}>
-                      {KIND_LABELS[src.kind]}
-                    </span>
-                  </div>
-                  <div className={styles.sourceMeta}>
-                    <span>{src.item_count} items</span>
-                    <span>
-                      {src.kind === "lb_diary_rss"
-                        ? "Refreshed: "
-                        : "Imported: "}
-                      {formatDate(src.last_refreshed_at)}
-                    </span>
-                  </div>
-                  {src.last_error && (
-                    <span className={styles.errorText}>{src.last_error}</span>
-                  )}
-                </div>
-
-                <div className={styles.sourceActions}>
-                  <select
-                    aria-label={`Role for ${src.label}`}
-                    value={src.role}
-                    disabled={busySourceId === src.id}
-                    onChange={(e) =>
-                      void handleRoleChange(
-                        src.id,
-                        e.target.value as SourceRole,
-                      )
-                    }
-                  >
-                    {ROLE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  {src.kind === "lb_diary_rss" && (
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busySourceId === src.id}
-                      onClick={() => void handleRefresh(src.id)}
-                    >
-                      Refresh
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={busySourceId === src.id}
-                    onClick={() => void handleRemove(src.id)}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {selfSources.length >= 2 && (
-        <section className="card" aria-label="Watch History Priority">
-          <h2>Watch History Priority</h2>
-          <p className="subtitle">
-            When multiple self sources have the same title, higher priority wins
-            status and rating. Missing ratings are filled from lower sources,
-            and the latest watch date is kept.
-          </p>
-          <div className={styles.scopeTabs}>
-            <button
-              type="button"
-              className={priorityScope === "movie" ? "btn btn-primary" : "btn"}
-              aria-pressed={priorityScope === "movie"}
-              onClick={() => setPriorityScope("movie")}
-            >
-              Movies
-            </button>
-            <button
-              type="button"
-              className={priorityScope === "series" ? "btn btn-primary" : "btn"}
-              aria-pressed={priorityScope === "series"}
-              onClick={() => setPriorityScope("series")}
-            >
-              Series
-            </button>
-          </div>
-          <div>
-            {orderedSelfSources.map((src, idx) => (
-              <div key={src.id} className={styles.sourceRow}>
-                <div className={styles.sourceInfo}>
-                  <div className={styles.sourceTitleRow}>
-                    <span className={styles.rankBadge}>#{idx + 1}</span>
-                    <strong>{src.label}</strong>
-                    <span className={styles.kindBadge}>
-                      {KIND_LABELS[src.kind]}
-                    </span>
-                  </div>
-                </div>
-                <div className={styles.sourceActions}>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={savingPriority || idx === 0}
-                    onClick={() => void handleMovePriority(idx, -1)}
-                  >
-                    Move up
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={
-                      savingPriority || idx === orderedSelfSources.length - 1
-                    }
-                    onClick={() => void handleMovePriority(idx, 1)}
-                  >
-                    Move down
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+            </form>
+            {importProgress && (
+              <p className="subtitle" role="status">
+                Importing: {importProgress.message}
+              </p>
+            )}
+          </section>
+        </div>
       )}
 
-      <section className="card">
-        <h2>Import Issues ({pendingCount})</h2>
-        <p className="subtitle">
-          Low-confidence or unmatched export rows. Pick a TMDB candidate, enter
-          a TMDB ID, or dismiss.
-        </p>
-        {issues.length === 0 ? (
-          <p className={styles.emptyState}>No pending import issues.</p>
-        ) : (
-          <div>
-            {issues.map((issue) => (
-              <div key={issue.id} className={styles.issueCard}>
-                <div className={styles.issueHeader}>
-                  <div>
-                    <strong>{issue.raw_title}</strong>
-                    {issue.raw_year ? ` (${issue.raw_year})` : ""}
-                    <span
-                      className={styles.kindBadge}
-                      style={{ marginLeft: 8 }}
-                    >
-                      {issue.item_kind}
-                    </span>
-                  </div>
-                  <span className={styles.sourceMeta}>
-                    {issue.confidence !== null && issue.confidence !== undefined
-                      ? `Confidence: ${Math.round(issue.confidence * 100)}%`
-                      : "Unmatched"}
-                  </span>
-                </div>
-
-                {issue.candidate_matches.length > 0 && (
-                  <div className={styles.candidateList}>
-                    {issue.candidate_matches.map((cand) => (
-                      <button
-                        key={`${cand.media_type}-${cand.tmdb_id}`}
-                        type="button"
-                        className="btn"
-                        disabled={busyIssueId === issue.id}
-                        onClick={() =>
-                          void handleResolveIssue(
-                            issue.id,
-                            cand.tmdb_id,
-                            cand.media_type,
-                          )
-                        }
-                      >
-                        Pick: {cand.name}
-                        {cand.year ? ` (${cand.year})` : ""} — #{cand.tmdb_id}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className={styles.manualResolve}>
-                  <input
-                    type="number"
-                    min={1}
-                    className={styles.tmdbInput}
-                    aria-label={`TMDB ID for ${issue.raw_title}`}
-                    placeholder="TMDB ID"
-                    value={manualTmdbIds[issue.id] ?? ""}
-                    onChange={(e) =>
-                      setManualTmdbIds((prev) => ({
-                        ...prev,
-                        [issue.id]: e.target.value,
-                      }))
-                    }
-                  />
-                  <select
-                    aria-label={`Type for ${issue.raw_title}`}
-                    value={manualMediaTypes[issue.id] ?? "movie"}
-                    onChange={(e) =>
-                      setManualMediaTypes((prev) => ({
-                        ...prev,
-                        [issue.id]: e.target.value as MediaType,
-                      }))
-                    }
-                  >
-                    <option value="movie">Movie</option>
-                    <option value="series">Series</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={
-                      busyIssueId === issue.id ||
-                      !(manualTmdbIds[issue.id] ?? "").trim()
-                    }
-                    onClick={() =>
-                      void handleResolveIssue(
-                        issue.id,
-                        Number(manualTmdbIds[issue.id]),
-                        manualMediaTypes[issue.id] ?? "movie",
-                      )
-                    }
-                  >
-                    Resolve
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busyIssueId === issue.id}
-                    onClick={() => void handleDismissIssue(issue.id)}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {tab === "simkl" && (
+        <div
+          role="tabpanel"
+          id="sources-panel-simkl"
+          aria-labelledby="sources-tab-simkl"
+        >
+          <SimklCard onNotice={setNotice} onChanged={reloadSources} />
+        </div>
+      )}
     </div>
   );
 }

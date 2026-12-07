@@ -132,3 +132,177 @@
   padding: 2px 7px;
   color: var(--text);
 }
+
+.tabBar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab,
+.tabActive {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 8px 16px;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tabActive {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.scope,
+.scopeActive {
+  font: inherit;
+  padding: 6px 18px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.scope:first-child,
+.scopeActive:first-child {
+  border-radius: 6px 0 0 6px;
+}
+
+.scope:last-child,
+.scopeActive:last-child {
+  border-radius: 0 6px 6px 0;
+  margin-left: -1px;
+}
+
+.scopeActive {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0e1116;
+  font-weight: 600;
+}
+
+.scopeStatus {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0 0 12px;
+}
+
+.priorityList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.priorityRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: grab;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.priorityRow:hover {
+  border-color: var(--muted);
+}
+
+.priorityRow:active {
+  cursor: grabbing;
+}
+
+.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+/* Insertion line showing where the dragged row will land. */
+.dropAbove::before,
+.dropBelow::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+  animation: dropLine 0.15s ease;
+}
+
+.dropAbove::before {
+  top: -5px;
+}
+
+.dropBelow::after {
+  bottom: -5px;
+}
+
+.justMoved {
+  animation: landed 0.7s ease;
+}
+
+@keyframes dropLine {
+  from {
+    opacity: 0;
+    transform: scaleX(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes landed {
+  0% {
+    background: rgba(88, 166, 255, 0.35);
+    transform: scale(1.02);
+  }
+  100% {
+    background: var(--surface-alt);
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .priorityRow,
+  .dropAbove::before,
+  .dropBelow::after,
+  .justMoved {
+    transition: none;
+    animation: none;
+  }
+}
+
+.dragHandle {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: grab;
+  font-size: 1rem;
+  letter-spacing: -2px;
+  padding: 2px 4px;
+}
+
+.dragHandle:hover:not(:disabled),
+.dragHandle:focus-visible {
+  color: var(--accent);
+}

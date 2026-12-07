@@ -105,8 +105,9 @@ function SearchProbe() {
   return <div data-testid="search">{useLocation().search}</div>;
 }
 
-function renderSources(search = "") {
-  return render(
+/** Renders the Sources page and opens the Simkl tab (unless the URL already did). */
+async function renderSources(search = "", tab: "Simkl" | "Overview" = "Simkl") {
+  const view = render(
     <MemoryRouter initialEntries={[`/sources${search}`]}>
       <AuthProvider>
         <AppRoutes />
@@ -114,6 +115,8 @@ function renderSources(search = "") {
       </AuthProvider>
     </MemoryRouter>,
   );
+  await userEvent.click(await screen.findByRole("tab", { name: tab }));
+  return view;
 }
 
 describe("SimklCard", () => {
@@ -181,7 +184,7 @@ describe("SimklCard", () => {
   it("says so when the server has no Simkl app, and offers no way to connect", async () => {
     routes["GET /api/simkl/connection"] = () =>
       jsonResponse({ configured: false, connected: false });
-    renderSources();
+    await renderSources();
     await screen.findByText(/Simkl isn't set up on this server/);
     expect(
       screen.queryByRole("button", { name: /Connect Simkl/ }),
@@ -199,7 +202,7 @@ describe("SimklCard", () => {
       connectBody = await req.text();
       return jsonResponse({ authorize_url: AUTHORIZE_URL });
     };
-    renderSources();
+    await renderSources();
     await user.click(
       await screen.findByRole("button", { name: "Connect Simkl" }),
     );
@@ -217,7 +220,7 @@ describe("SimklCard", () => {
       syncBody = await req.text();
       return jsonResponse(syncJob("queued"), 202);
     };
-    renderSources();
+    await renderSources();
     await screen.findByText("alice");
     expect(screen.getByText(/Last sync:/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sync now" }));
@@ -276,7 +279,7 @@ describe("SimklCard", () => {
       bodies.push(await req.json());
       return jsonResponse(syncJob("queued"), 202);
     };
-    renderSources();
+    await renderSources();
     await user.click(
       await screen.findByRole("button", { name: "Full resync" }),
     );
@@ -287,7 +290,7 @@ describe("SimklCard", () => {
   it("follows a sync that is already running when the page opens", async () => {
     routes["GET /api/simkl/connection"] = () =>
       jsonResponse(status({ sync_job_id: SYNC_JOB_ID, last_synced_at: null }));
-    renderSources();
+    await renderSources();
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
     const sse = MockEventSource.instances[0];
     expect(sse.url).toBe(`/api/jobs/${SYNC_JOB_ID}/events`);
@@ -310,7 +313,7 @@ describe("SimklCard", () => {
     const user = userEvent.setup();
     routes["GET /api/simkl/connection"] = () => jsonResponse(status());
     routes["POST /api/simkl/sync"] = () => jsonResponse(syncJob("queued"), 202);
-    renderSources();
+    await renderSources();
     await user.click(await screen.findByRole("button", { name: "Sync now" }));
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
     act(() => {
@@ -340,7 +343,7 @@ describe("SimklCard", () => {
       );
     routes["POST /api/simkl/connect"] = () =>
       jsonResponse({ authorize_url: AUTHORIZE_URL });
-    renderSources();
+    await renderSources();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/Reconnect to keep syncing/);
     expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
@@ -352,7 +355,7 @@ describe("SimklCard", () => {
   it("shows the last error of a connection that still works", async () => {
     routes["GET /api/simkl/connection"] = () =>
       jsonResponse(status({ last_error: "Simkl is unavailable (HTTP 503)." }));
-    renderSources();
+    await renderSources();
     await screen.findByText("Simkl is unavailable (HTTP 503).");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -370,7 +373,7 @@ describe("SimklCard", () => {
       return jsonResponse({ message: "Simkl disconnected." });
     };
     sources = [simklSource];
-    renderSources();
+    await renderSources();
     await user.click(await screen.findByRole("button", { name: "Disconnect" }));
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(count("DELETE /api/simkl/connection")).toBe(0);
@@ -395,7 +398,7 @@ describe("SimklCard", () => {
     async (outcome, text) => {
       routes["GET /api/simkl/connection"] = () =>
         jsonResponse({ configured: true, connected: false });
-      renderSources(`?simkl=${outcome}`);
+      await renderSources(`?simkl=${outcome}`);
       await screen.findByText(text);
       await waitFor(() =>
         expect(screen.getByTestId("search")).toHaveTextContent(/^$/),
@@ -407,7 +410,7 @@ describe("SimklCard", () => {
   it("ignores an unknown ?simkl value, clears it, and never reads an OAuth code", async () => {
     routes["GET /api/simkl/connection"] = () =>
       jsonResponse({ configured: true, connected: false });
-    renderSources("?simkl=bogus&code=secret-code&state=abc");
+    await renderSources("?simkl=bogus&code=secret-code&state=abc");
     await screen.findByRole("button", { name: "Connect Simkl" });
     await waitFor(() =>
       expect(screen.getByTestId("search")).toHaveTextContent(
@@ -425,14 +428,17 @@ describe("SimklCard", () => {
     }
   });
 
-  it("does not render a redundant Simkl row in Your Taste Sources", async () => {
+  it("lists Simkl in the overview and points to its tab instead of offering row actions", async () => {
     routes["GET /api/simkl/connection"] = () => jsonResponse(status());
     sources = [simklSource];
-    renderSources();
-    await screen.findByText("alice");
-    await screen.findByText(/No taste sources yet\./);
-    expect(screen.queryByText("Simkl (@alice)")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Synced:/)).not.toBeInTheDocument();
-    expect(screen.queryByText("42 items")).not.toBeInTheDocument();
+    await renderSources("", "Overview");
+    await screen.findByText("Simkl (@alice)");
+    expect(
+      screen.queryByRole("button", { name: "Remove" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Manage in Simkl tab" }),
+    );
+    await screen.findByRole("region", { name: "Simkl" });
   });
 });
