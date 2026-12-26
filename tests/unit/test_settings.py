@@ -12,18 +12,21 @@ def test_settings_read_from_env(monkeypatch):
     assert settings.db_pool_max_size == 3
 
 
-@pytest.mark.parametrize("size", [0, 101])
-def test_embedding_batch_size_must_be_between_1_and_100(size):
+def test_embedding_model_defaults_to_the_local_model():
+    settings = Settings(_env_file=None, database_url="postgresql://unused")
+    assert settings.embedding_model == "embeddinggemma-300m"
+    assert settings.embedding_threads == 4
+
+
+@pytest.mark.parametrize("model", ["gemini-embedding-001", "embeddinggemma-300M", ""])
+def test_unregistered_embedding_model_fails_at_startup(model):
+    with pytest.raises(ValidationError, match="EMBEDDING_MODEL must be one of"):
+        Settings(_env_file=None, database_url="postgresql://unused", embedding_model=model)
+
+
+def test_embedding_threads_must_be_positive():
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, database_url="postgresql://unused", embedding_batch_size=size)
-
-
-@pytest.mark.parametrize("size", [1, 100])
-def test_embedding_batch_size_bounds_are_accepted(size):
-    settings = Settings(
-        _env_file=None, database_url="postgresql://unused", embedding_batch_size=size
-    )
-    assert settings.embedding_batch_size == size
+        Settings(_env_file=None, database_url="postgresql://unused", embedding_threads=0)
 
 
 def test_rss_refresh_interval_defaults_to_six_hours_and_must_be_positive():

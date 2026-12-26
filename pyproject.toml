@@ -14,6 +14,10 @@ dependencies = [
     "httpx>=0.28",
     "pynacl>=1.6.2",
     "python-multipart>=0.0.34",
+    # Local embedding model (ADR 0011).
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "tokenizers>=1.0.1",
 ]
 
 [project.scripts]
@@ -30,10 +34,7 @@ dev = [
 ]
 eval = [
     "huggingface-hub>=2.8.0",
-    "numpy>=2.5.5",
-    "onnxruntime>=1.32.0",
     "psutil>=7.2.2",
-    "tokenizers>=1.0.1",
 ]
 
 [build-system]

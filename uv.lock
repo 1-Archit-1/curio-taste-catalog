@@ -298,12 +298,15 @@ dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
     { name = "pynacl" },
     { name = "python-multipart" },
     { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -318,10 +321,7 @@ dev = [
 ]
 eval = [
     { name = "huggingface-hub" },
-    { name = "numpy" },
-    { name = "onnxruntime" },
     { name = "psutil" },
-    { name = "tokenizers" },
 ]
 
 [package.metadata]
@@ -329,12 +329,15 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "pgvector", specifier = ">=0.3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "pynacl", specifier = ">=1.6.2" },
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
+    { name = "tokenizers", specifier = ">=1.0.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
@@ -349,10 +352,7 @@ dev = [
 ]
 eval = [
     { name = "huggingface-hub", specifier = ">=2.8.0" },
-    { name = "numpy", specifier = ">=2.5.5" },
-    { name = "onnxruntime", specifier = ">=1.32.0" },
     { name = "psutil", specifier = ">=7.2.2" },
-    { name = "tokenizers", specifier = ">=1.0.1" },
 ]
 
 [[package]]

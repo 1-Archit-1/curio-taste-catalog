@@ -83,6 +83,11 @@ Syncing is manual: the first sync runs on connect, and **Sync now** runs the nex
 
 Behind a reverse proxy, keep the query string of `/api/simkl/callback` out of access logs (it holds a one-time code). Curio's own uvicorn access log already redacts it.
 
+## Title embeddings and the Gemma license
+Workers embed titles with a local model, [`embeddinggemma-300m`](https://huggingface.co/google/embeddinggemma-300m) (the ONNX export `onnx-community/embeddinggemma-300m-ONNX`) on ONNX Runtime, so embeddings need no API key ([ADR 0011](docs/adr/0011-local-embedding-model.md)). The image doesn't contain the weights. The first worker that embeds downloads about 1.26 GB from a pinned revision into `EMBEDDING_CACHE_DIR` and checks every file against a pinned sha256. Under compose that directory is the `models` volume, which all worker replicas share. A worker that has loaded the model uses about 1 GB more memory, and up to about 1.9 GB while it embeds long texts, so size `WORKER_REPLICAS` to match. `EMBEDDING_THREADS` (default 4) sets the CPU threads per worker.
+
+**Gemma notice.** EmbeddingGemma is provided under and subject to the Gemma Terms of Use found at <https://ai.google.dev/gemma/terms>. It is not an open-source (OSI) license. By running a Curio worker you download the model and accept those terms, including the [Gemma Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy). Curio doesn't include or redistribute the model files.
+
 ## Tests and lint
 
 ```sh
@@ -90,7 +95,7 @@ uv run ruff check .
 uv run ruff format --check .
 uv run pytest                 # unit + integration; evals excluded
 uv run pytest tests/unit      # no database needed
-uv run pytest -m eval         # live-LLM evals (opt-in, needs network and keys)
+uv run pytest -m eval         # live-LLM evals and the real embedding model (opt-in, needs network)
 
 npm --prefix frontend run lint      # Biome lint, format, and import-order check
 npm --prefix frontend run typecheck

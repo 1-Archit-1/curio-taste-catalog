@@ -36,7 +36,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0009"]
+    assert versions == ["0010"]
     assert has_vector is not None
 
 
@@ -376,7 +376,7 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0009"]
+    assert versions == ["0010"]
 
 
 def test_source_priorities_migration_applies_and_downgrades_cleanly(empty_database_url):
@@ -442,6 +442,48 @@ def test_source_priorities_migration_applies_and_downgrades_cleanly(empty_databa
         }
         assert "user_source_priorities" not in tables
         assert "idx_user_source_priorities_user_scope" not in indexes
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
+def test_local_embeddings_migration_clears_vectors_and_adds_embedding_model(empty_database_url):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "0009")
+    gemini_vector = "[" + ",".join(["0.1"] * 768) + "]"
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO media_items (media_type, tmdb_id, name, embedding) "
+            "VALUES ('movie', 603, 'The Matrix', %s::vector), ('movie', 604, 'Other', NULL)",
+            (gemini_vector,),
+        )
+
+    command.upgrade(cfg, "0010")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT tmdb_id, name, embedding, embedding_model FROM media_items ORDER BY tmdb_id"
+        ).fetchall()
+        assert rows == [(603, "The Matrix", None, None), (604, "Other", None, None)]
+        conn.execute(
+            "UPDATE media_items SET embedding = %s::vector, "
+            "embedding_model = 'embeddinggemma-300m/text-v1' WHERE tmdb_id = 603",
+            (gemini_vector,),
+        )
+
+    command.downgrade(cfg, "0009")
+    with psycopg.connect(empty_database_url) as conn:
+        columns = {
+            r[0]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'media_items'"
+            )
+        }
+        embedded = conn.execute(
+            "SELECT count(*) FROM media_items WHERE embedding IS NOT NULL"
+        ).fetchone()[0]
+    assert "embedding_model" not in columns
+    assert embedded == 0  # local vectors aren't left behind for the old code to misread
 
     command.upgrade(cfg, "head")
     command.check(cfg)

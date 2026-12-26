@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from curio.api.deps import get_job_event_hub
 from curio.api.job_events import JobEventHub
+from curio.clients.embeddings import EmbeddingError
 from curio.clients.providers import KeyType
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import BASE_URL as TMDB_BASE_URL
@@ -2065,6 +2066,12 @@ def test_safe_error_message_exposes_only_allow_listed_types() -> None:
         jobs_service.safe_error_message(OSError("/secret/path"))
         == "Unexpected error (OSError). See worker logs."
     )
+
+
+def test_embedding_errors_are_shown_and_never_pause_a_key() -> None:
+    exc = EmbeddingError("Embedding model download failed: HTTP 503 for tokenizer.json")
+    assert jobs_service.safe_error_message(exc) == str(exc)
+    assert jobs_service.key_type_for_exception(exc) is None
 
 
 @pytest.mark.parametrize("status_code", [401, 429])
