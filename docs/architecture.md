@@ -47,6 +47,21 @@ Rules:
 - No module-level DB state. `create_app()` builds the app; the lifespan creates an `AsyncEngine` and `async_sessionmaker` and stores them on `app.state`. Routes get a session through the `get_session` dependency (`api/deps.py`), which commits on success and rolls back on error. Code that needs an explicit transaction uses `session.begin_nested()` or a fresh session, never `session.commit()` inside a repository; inside the test fixture's outer transaction that becomes a savepoint, so test isolation still holds.
 - ORM models never reach an HTTP response; every `/api/*` route declares explicit Pydantic request/response models in `src/curio/api/schemas/<domain>.py` (request and response for a domain in one file), mapped explicitly from repository/service results. Display queries never select `encrypted_key`, and no API key value or ciphertext field may appear in response schemas.
 
+## Names in code
+
+[`GLOSSARY.md`](../GLOSSARY.md) defines the words used in the UI, docs and issues. Some code names predate it:
+
+| Glossary term | In code |
+| --- | --- |
+| Catalog preset ("preset") | `preset` (`presets`, `/api/presets`) |
+| Catalog slot | `slot` (`slots`, `/api/slots`); IDs such as `curio_movie_1` are what addon apps request |
+| Preset titles | `catalog_candidates`, `/api/presets/{id}/candidates` |
+| Rank | `catalog_candidates.position` |
+| My history, Inspiration, Pick list | source roles `self`, `taste`, `pick_list` |
+| Match options | `import_issues.candidate_matches` |
+
+New code should use the glossary terms (for example `pool` for the titles gathered before picking).
+
 ## Data ownership
 
 - **Shared** data is the same for everyone and is cached once: title metadata from TMDB, and public taste sources (a diary RSS feed is fetched once, even if several users follow it).
@@ -70,7 +85,7 @@ The queue is the `jobs` table; there is no Redis. A job belongs to a user, usual
 **SSE** (`GET /api/jobs/{id}/events`). The route authenticates and looks up the job on a short session, closes it, then streams, so an open stream holds no pooled database connection. Each step event carries `id: <run_event id>` and the route honours `Last-Event-ID`. A user may hold `SSE_MAX_STREAMS_PER_USER` (5) streams per API process (429 beyond that), and a stream ends after `SSE_MAX_STREAM_SECONDS` (1800); the browser then reconnects. A keepalive comment is sent every 15 s.
 
 ## Sources and import
-A **source** is a typed input to taste (ADR 0003): a public diary RSS feed (`lb_diary_rss`), or a profile or list export (`lb_profile_csv`, `lb_list_csv`). Users subscribe to sources with a role (`self`, `taste`, `candidates`). Ratings are stored on Curio's 0-10 scale everywhere (Letterboxd stars x 2, converted when parsed). A Simkl connection is a fourth kind (`simkl`, owned by the user, see [Simkl](#simkl)); Simkl's 1-10 ratings are stored as they are.
+A **source** is a typed input to taste (ADR 0003): a public diary RSS feed (`lb_diary_rss`), or a profile or list export (`lb_profile_csv`, `lb_list_csv`). Users subscribe to sources with a role: `self` (My history), `taste` (Inspiration) or `pick_list` (Pick list; `candidates` before migration `0011`). Ratings are stored on Curio's 0-10 scale everywhere (Letterboxd stars x 2, converted when parsed). A Simkl connection is a fourth kind (`simkl`, owned by the user, see [Simkl](#simkl)); Simkl's 1-10 ratings are stored as they are.
 
 **Ownership (ADR 0009).** Public sources have no owner, are keyed by feed, and are shared. Export sources have `owner_user_id` and are keyed by `(kind, owner, file)`, never by the username inside the file. Only the owner can see, change, refresh or delete an owned source (404 for anyone else), and removing one deletes it.
 

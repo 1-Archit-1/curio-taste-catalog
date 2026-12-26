@@ -99,7 +99,7 @@ export function CatalogsPage() {
       setCandidates(data.candidates);
     } else if (response.status !== 401) {
       setVetoStatus({
-        text: extractErrorDetail(error, "Could not load candidates."),
+        text: extractErrorDetail(error, "Could not load preset titles."),
         kind: "err",
       });
     }
@@ -124,7 +124,7 @@ export function CatalogsPage() {
     if (!slotsRes.response.ok) {
       if (slotsRes.response.status !== 401) {
         setLoadError(
-          extractErrorDetail(slotsRes.error, "Could not load slots."),
+          extractErrorDetail(slotsRes.error, "Could not load catalog slots."),
         );
       }
       return;
@@ -132,7 +132,10 @@ export function CatalogsPage() {
     if (!presetsRes.response.ok) {
       if (presetsRes.response.status !== 401) {
         setLoadError(
-          extractErrorDetail(presetsRes.error, "Could not load presets."),
+          extractErrorDetail(
+            presetsRes.error,
+            "Could not load catalog presets.",
+          ),
         );
       }
       return;
@@ -252,7 +255,7 @@ export function CatalogsPage() {
       setSlotStatus({ text: `Updated ${data.name}.`, kind: "ok" });
     } else if (response.status !== 401) {
       setSlotStatus({
-        text: extractErrorDetail(error, "Could not update slot."),
+        text: extractErrorDetail(error, "Could not update the catalog slot."),
         kind: "err",
       });
     }
@@ -443,9 +446,10 @@ export function CatalogsPage() {
       )}
 
       <section className="card">
-        <h2>Slots</h2>
+        <h2>Catalog slots</h2>
         <p className="subtitle">
-          Assign any matching preset to the 6 fixed Stremio catalog rows.
+          Choose which preset each of the 6 catalogs in your addon app (Stremio,
+          Nuvio and others) shows.
         </p>
         <div className={styles.slotList}>
           {slots.map((slot) => {
@@ -486,10 +490,9 @@ export function CatalogsPage() {
       </section>
 
       <section className="card">
-        <h2>Presets</h2>
+        <h2>Catalog presets</h2>
         <p className="subtitle">
-          Create and manage catalog presets, then select one to inspect its
-          candidates.
+          Create and manage your presets, then select one to see its titles.
         </p>
 
         <form className={styles.presetForm} onSubmit={handleCreatePreset}>
@@ -611,7 +614,7 @@ export function CatalogsPage() {
                           type="button"
                           onClick={() => setSelectedPresetId(preset.id)}
                         >
-                          View candidates
+                          View titles
                         </button>
                         <button
                           className="btn"
@@ -644,7 +647,9 @@ export function CatalogsPage() {
 
       <section className="card">
         <div className={styles.candidatesHeader}>
-          <h2>Candidates{selectedPreset ? `: ${selectedPreset.name}` : ""}</h2>
+          <h2>
+            Preset titles{selectedPreset ? `: ${selectedPreset.name}` : ""}
+          </h2>
           {selectedPreset && (
             <button
               className="btn primary"
@@ -741,12 +746,12 @@ export function CatalogsPage() {
 
         {!selectedPreset ? (
           <p className={styles.muted}>
-            Select or create a preset to view its candidates.
+            Select or create a preset to see its titles.
           </p>
         ) : loadingCandidates ? (
-          <p className={styles.muted}>Loading candidates...</p>
+          <p className={styles.muted}>Loading titles...</p>
         ) : candidates.length === 0 ? (
-          <p className={styles.muted}>No candidates in this preset yet.</p>
+          <p className={styles.muted}>No titles in this preset yet.</p>
         ) : (
           <div className={styles.candidateGrid}>
             {candidates.map((candidate) => (

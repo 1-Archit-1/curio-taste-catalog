@@ -8,7 +8,7 @@ Taste comes from several inputs: a user's own Letterboxd diary, their profile ex
 
 ## Decision
 
-Every taste input is a **source** with a **kind**: `lb_diary_rss`, `lb_profile_csv`, or `lb_list_csv`. Each user links sources with a per-user **role**: `self` (my own history), `taste` (someone whose taste I follow), or `candidates` (a pool of titles to recommend from). Sources are shared across users; the role belongs to the user-source link.
+Every taste input is a **source** with a **kind**: `lb_diary_rss`, `lb_profile_csv`, or `lb_list_csv`. Each user links sources with a per-user **role**: `self` (my own history), `taste` (someone whose taste I follow), or `candidates` (a pool of titles to recommend from; renamed `pick_list`, "Pick list", in migration `0011`, see `GLOSSARY.md`). Sources are shared across users; the role belongs to the user-source link.
 
 ## Consequences
 

@@ -27,7 +27,7 @@ _SOURCE_KIND_CHECK = "kind IN ('lb_diary_rss', 'lb_profile_csv', 'lb_list_csv', 
 # Public kinds are shared and have no owner; every other kind (an uploaded export, or a Simkl
 # account) belongs to one user.
 _SOURCE_OWNER_CHECK = "(kind = 'lb_diary_rss') = (owner_user_id IS NULL)"
-_USER_SOURCE_ROLE_CHECK = "role IN ('self', 'taste', 'candidates')"
+_USER_SOURCE_ROLE_CHECK = "role IN ('self', 'taste', 'pick_list')"
 # What an export or feed can hold. Import issues only ever carry these kinds.
 _ITEM_KIND_CHECK = "item_kind IN ('watched', 'rating', 'diary', 'watchlist', 'list')"
 # Simkl adds a status per series: `watched` is Simkl's completed, `watching` and `dropped` map

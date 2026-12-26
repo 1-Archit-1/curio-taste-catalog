@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 HIGH_CONFIDENCE_THRESHOLD = 0.85
 MAX_CANDIDATE_MATCHES = 5
 MATCH_CONCURRENCY = 8
-IMPORT_ROLES = ("self", "taste", "candidates")
+IMPORT_ROLES = ("self", "taste", "pick_list")
 PRIORITY_SCOPES = ("movie", "series")
 # Default live > static source precedence when a user has no explicit override for a scope.
 _DEFAULT_KIND_RANK = {"simkl": 0, "lb_diary_rss": 1, "lb_profile_csv": 2, "lb_list_csv": 3}
