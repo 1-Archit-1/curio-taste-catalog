@@ -55,7 +55,7 @@ async def run_starter_pipeline(
     if not seeds:
         await emit_step(
             "seeds",
-            "No watched titles found in history; 0 candidates generated",
+            "No watched titles found in history; 0 row titles saved",
             {"count": 0},
         )
         return None
@@ -94,7 +94,7 @@ async def run_starter_pipeline(
 
     await emit_step(
         "filter_sort",
-        f"Filtering and ranking {len(pool)} hydrated candidates",
+        f"Filtering and ranking {len(pool)} titles from the pool",
         {"pool_size": len(pool)},
     )
     excluded_rows = await catalogs_repo.list_excluded_titles(session, user_id=job.user_id)
@@ -129,6 +129,6 @@ async def run_starter_pipeline(
 
     return (
         "saved",
-        f"Saved {len(top_candidates)} candidates",
+        f"Saved {len(top_candidates)} row titles",
         {"saved_count": len(top_candidates)},
     )

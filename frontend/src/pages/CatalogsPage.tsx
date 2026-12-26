@@ -99,7 +99,7 @@ export function CatalogsPage() {
       setCandidates(data.candidates);
     } else if (response.status !== 401) {
       setVetoStatus({
-        text: extractErrorDetail(error, "Could not load candidates."),
+        text: extractErrorDetail(error, "Could not load row titles."),
         kind: "err",
       });
     }
@@ -124,7 +124,7 @@ export function CatalogsPage() {
     if (!slotsRes.response.ok) {
       if (slotsRes.response.status !== 401) {
         setLoadError(
-          extractErrorDetail(slotsRes.error, "Could not load slots."),
+          extractErrorDetail(slotsRes.error, "Could not load Nuvio positions."),
         );
       }
       return;
@@ -132,7 +132,7 @@ export function CatalogsPage() {
     if (!presetsRes.response.ok) {
       if (presetsRes.response.status !== 401) {
         setLoadError(
-          extractErrorDetail(presetsRes.error, "Could not load presets."),
+          extractErrorDetail(presetsRes.error, "Could not load rows."),
         );
       }
       return;
@@ -252,7 +252,7 @@ export function CatalogsPage() {
       setSlotStatus({ text: `Updated ${data.name}.`, kind: "ok" });
     } else if (response.status !== 401) {
       setSlotStatus({
-        text: extractErrorDetail(error, "Could not update slot."),
+        text: extractErrorDetail(error, "Could not update the Nuvio position."),
         kind: "err",
       });
     }
@@ -262,7 +262,7 @@ export function CatalogsPage() {
     event.preventDefault();
     const trimmed = newName.trim();
     if (!trimmed) {
-      setPresetStatus({ text: "Preset name is required.", kind: "err" });
+      setPresetStatus({ text: "Row name is required.", kind: "err" });
       return;
     }
     setPresetStatus({ text: "", kind: "" });
@@ -283,7 +283,7 @@ export function CatalogsPage() {
       }
     } else if (response.status !== 401) {
       setPresetStatus({
-        text: extractErrorDetail(error, "Could not create preset."),
+        text: extractErrorDetail(error, "Could not create row."),
         kind: "err",
       });
     }
@@ -302,7 +302,7 @@ export function CatalogsPage() {
   async function handleSavePreset(presetId: string) {
     const trimmed = editName.trim();
     if (!trimmed) {
-      setPresetStatus({ text: "Preset name is required.", kind: "err" });
+      setPresetStatus({ text: "Row name is required.", kind: "err" });
       return;
     }
     setPresetStatus({ text: "", kind: "" });
@@ -327,7 +327,7 @@ export function CatalogsPage() {
       setPresetStatus({ text: `Saved "${data.name}".`, kind: "ok" });
     } else if (response.status !== 401) {
       setPresetStatus({
-        text: extractErrorDetail(error, "Could not update preset."),
+        text: extractErrorDetail(error, "Could not update row."),
         kind: "err",
       });
     }
@@ -355,7 +355,7 @@ export function CatalogsPage() {
       setPresetStatus({ text: `Deleted "${preset.name}".`, kind: "ok" });
     } else if (response.status !== 401) {
       setPresetStatus({
-        text: extractErrorDetail(error, "Could not delete preset."),
+        text: extractErrorDetail(error, "Could not delete row."),
         kind: "err",
       });
     }
@@ -443,9 +443,10 @@ export function CatalogsPage() {
       )}
 
       <section className="card">
-        <h2>Slots</h2>
+        <h2>Positions in Nuvio</h2>
         <p className="subtitle">
-          Assign any matching preset to the 6 fixed Stremio catalog rows.
+          Choose which row appears in each of the 6 fixed places in Stremio and
+          Nuvio.
         </p>
         <div className={styles.slotList}>
           {slots.map((slot) => {
@@ -463,7 +464,7 @@ export function CatalogsPage() {
                   <span className={styles.badge}>{slot.media_type}</span>
                 </div>
                 <select
-                  aria-label={`Preset for ${slot.name}`}
+                  aria-label={`Row for ${slot.name}`}
                   value={slot.preset_id ?? ""}
                   onChange={(e) =>
                     void handleAssignSlot(slot.slot_id, e.target.value)
@@ -486,15 +487,14 @@ export function CatalogsPage() {
       </section>
 
       <section className="card">
-        <h2>Presets</h2>
+        <h2>Rows</h2>
         <p className="subtitle">
-          Create and manage catalog presets, then select one to inspect its
-          candidates.
+          Create and manage your rows, then select one to see its titles.
         </p>
 
         <form className={styles.presetForm} onSubmit={handleCreatePreset}>
           <label className="field grow">
-            <span>Preset name</span>
+            <span>Row name</span>
             <input
               type="text"
               value={newName}
@@ -525,13 +525,13 @@ export function CatalogsPage() {
             />
           </label>
           <button className="btn primary" type="submit">
-            Create Preset
+            Create Row
           </button>
         </form>
 
         <div className={styles.presetList}>
           {presets.length === 0 ? (
-            <p className={styles.muted}>No presets yet.</p>
+            <p className={styles.muted}>No rows yet.</p>
           ) : (
             presets.map((preset) => {
               const isSelected = preset.id === selectedPresetId;
@@ -546,7 +546,7 @@ export function CatalogsPage() {
                     <div className="row grow">
                       <input
                         type="text"
-                        aria-label="Edit preset name"
+                        aria-label="Edit row name"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
                       />
@@ -611,7 +611,7 @@ export function CatalogsPage() {
                           type="button"
                           onClick={() => setSelectedPresetId(preset.id)}
                         >
-                          View candidates
+                          View titles
                         </button>
                         <button
                           className="btn"
@@ -644,7 +644,7 @@ export function CatalogsPage() {
 
       <section className="card">
         <div className={styles.candidatesHeader}>
-          <h2>Candidates{selectedPreset ? `: ${selectedPreset.name}` : ""}</h2>
+          <h2>Row titles{selectedPreset ? `: ${selectedPreset.name}` : ""}</h2>
           {selectedPreset && (
             <button
               className="btn primary"
@@ -741,12 +741,12 @@ export function CatalogsPage() {
 
         {!selectedPreset ? (
           <p className={styles.muted}>
-            Select or create a preset to view its candidates.
+            Select or create a row to see its titles.
           </p>
         ) : loadingCandidates ? (
-          <p className={styles.muted}>Loading candidates...</p>
+          <p className={styles.muted}>Loading titles...</p>
         ) : candidates.length === 0 ? (
-          <p className={styles.muted}>No candidates in this preset yet.</p>
+          <p className={styles.muted}>No titles in this row yet.</p>
         ) : (
           <div className={styles.candidateGrid}>
             {candidates.map((candidate) => (

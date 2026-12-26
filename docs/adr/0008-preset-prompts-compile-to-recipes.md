@@ -42,7 +42,7 @@ Candidates come from several sources, combined into one pool:
 
 - **Recipe queries**: recommendations and similar titles for the seeds, and discover with the recipe's keywords, genres and filters.
 - **Taste-seeded recommendations** from the user's top-rated titles of the preset's type.
-- **List sources**, selected by role (ADR 0003): `candidates` sources supply titles directly, and `taste` sources contribute their high-rated titles.
+- **List sources**, selected by role (ADR 0003): `candidates` sources (now Pick list, role `pick_list`) supply titles directly, and `taste` sources contribute their high-rated titles.
 - **Cache search**: pgvector nearest neighbours of the taste vector or the mood text over `media_items`, with SQL filters for the hard constraints. Planned, not built. Deferred while the cache is small and biased toward whatever earlier users happened to hydrate.
 
 The prompt type maps to default quotas per source, defined as a rule in the executor. A recipe override replaces the defaults. Each candidate records which sources found it.

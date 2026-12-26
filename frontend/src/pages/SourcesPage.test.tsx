@@ -309,6 +309,16 @@ describe("SourcesPage", () => {
     // Update role on alice's source
     await openTab("Overview");
     const aliceRole = screen.getByLabelText("Role for Letterboxd RSS (@alice)");
+    expect(
+      Array.from((aliceRole as HTMLSelectElement).options, (o) => [
+        o.value,
+        o.text,
+      ]),
+    ).toEqual([
+      ["self", "My history"],
+      ["taste", "Inspiration (a friend's taste)"],
+      ["pick_list", "Pick list (recommend from it)"],
+    ]);
     await user.selectOptions(aliceRole, "taste");
     await waitFor(() => {
       expect((aliceRole as HTMLSelectElement).value).toBe("taste");

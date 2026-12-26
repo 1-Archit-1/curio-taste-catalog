@@ -612,7 +612,7 @@ export interface components {
              * @default self
              * @enum {string}
              */
-            role: "self" | "taste" | "candidates";
+            role: "self" | "taste" | "pick_list";
         };
         /** CandidateListResponse */
         CandidateListResponse: {
@@ -1060,7 +1060,7 @@ export interface components {
              * @default self
              * @enum {string}
              */
-            role: "self" | "taste" | "candidates";
+            role: "self" | "taste" | "pick_list";
         };
         /** SourceListResponse */
         SourceListResponse: {
@@ -1101,7 +1101,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "self" | "taste" | "candidates";
+            role: "self" | "taste" | "pick_list";
             /**
              * Updated At
              * Format: date-time
@@ -1162,7 +1162,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "self" | "taste" | "candidates";
+            role: "self" | "taste" | "pick_list";
         };
         /** UpdateSettingsRequest */
         UpdateSettingsRequest: {

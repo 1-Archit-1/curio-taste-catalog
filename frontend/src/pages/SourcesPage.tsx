@@ -23,9 +23,9 @@ type JobOut = components["schemas"]["JobOut"];
 type MediaType = ImportIssueOut["candidate_matches"][number]["media_type"];
 
 const ROLE_OPTIONS: Array<{ value: SourceRole; label: string }> = [
-  { value: "self", label: "Self (my history)" },
-  { value: "taste", label: "Taste (friend / inspiration)" },
-  { value: "candidates", label: "Candidates (pool)" },
+  { value: "self", label: "My history" },
+  { value: "taste", label: "Inspiration (a friend's taste)" },
+  { value: "pick_list", label: "Pick list (recommend from it)" },
 ];
 
 const SCOPE_LABELS: Record<PriorityScope, string> = {
@@ -624,9 +624,9 @@ export function SourcesPage() {
             <section className="card" aria-label="Watch History Priority">
               <h2>Watch History Priority</h2>
               <p className="subtitle">
-                When multiple self sources have the same title, higher priority
-                wins status and rating. Missing ratings are filled from lower
-                sources, and the latest watch date is kept.
+                When several My history sources have the same title, higher
+                priority wins status and rating. Missing ratings are filled from
+                lower sources, and the latest watch date is kept.
               </p>
               <div
                 className={styles.scopeTabs}

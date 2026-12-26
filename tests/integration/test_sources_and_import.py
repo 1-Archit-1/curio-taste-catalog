@@ -104,6 +104,10 @@ async def test_rss_preview_add_shared_refresh_role_and_remove(
     assert await session.scalar(bob_history) == 2
     await client.patch(f"/api/sources/{source_id}", json={"role": "taste"})
     assert await session.scalar(bob_history) == 0
+    pick_list = await client.patch(f"/api/sources/{source_id}", json={"role": "pick_list"})
+    assert pick_list.status_code == 200 and pick_list.json()["role"] == "pick_list"
+    old_name = await client.patch(f"/api/sources/{source_id}", json={"role": "candidates"})
+    assert old_name.status_code == 422
     await client.patch(f"/api/sources/{source_id}", json={"role": "self"})
     assert await session.scalar(bob_history) == 2
 

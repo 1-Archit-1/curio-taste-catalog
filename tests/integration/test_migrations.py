@@ -36,7 +36,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0010"]
+    assert versions == ["0011"]
     assert has_vector is not None
 
 
@@ -376,7 +376,7 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0010"]
+    assert versions == ["0011"]
 
 
 def test_source_priorities_migration_applies_and_downgrades_cleanly(empty_database_url):
@@ -484,6 +484,42 @@ def test_local_embeddings_migration_clears_vectors_and_adds_embedding_model(empt
         ).fetchone()[0]
     assert "embedding_model" not in columns
     assert embedded == 0  # local vectors aren't left behind for the old code to misread
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
+def test_pick_list_role_migration_renames_candidates_and_downgrades_cleanly(empty_database_url):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "0010")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        user_id = _insert_user(conn)
+        source_id = conn.execute(
+            "INSERT INTO sources (kind, owner_user_id, external_key, label) "
+            "VALUES ('lb_list_csv', %s, 'list', 'List') RETURNING id",
+            (user_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO user_sources (user_id, source_id, role) VALUES (%s, %s, 'candidates')",
+            (user_id, source_id),
+        )
+        conn.execute(
+            "INSERT INTO jobs (user_id, job_kind, payload) VALUES "
+            '(%s, \'lb_import\', \'{"upload_id": "u", "role": "candidates"}\')',
+            (user_id,),
+        )
+
+    command.upgrade(cfg, "0011")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        assert conn.execute("SELECT role FROM user_sources").fetchone()[0] == "pick_list"
+        assert conn.execute("SELECT payload->>'role' FROM jobs").fetchone()[0] == "pick_list"
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE user_sources SET role = 'candidates'")
+
+    command.downgrade(cfg, "0010")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        assert conn.execute("SELECT role FROM user_sources").fetchone()[0] == "candidates"
+        assert conn.execute("SELECT payload->>'role' FROM jobs").fetchone()[0] == "candidates"
 
     command.upgrade(cfg, "head")
     command.check(cfg)
