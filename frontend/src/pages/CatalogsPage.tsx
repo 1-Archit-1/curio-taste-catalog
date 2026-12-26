@@ -316,6 +316,8 @@ export function CatalogsPage() {
         body: {
           name: trimmed,
           min_rating: parseOptionalRating(editMinRating),
+          // This form doesn't change the prompt, so there are no recipe edits to discard.
+          discard_recipe_edits: false,
         },
       },
     );

@@ -213,6 +213,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/presets/{preset_id}/recipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Preset Recipe
+         * @description Replace the preset's recipe with a hand edit. It is ready at once and survives prompt edits
+         *     until the user recompiles (ADR 0008 §2).
+         */
+        put: operations["set_preset_recipe_api_presets__preset_id__recipe_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/presets/{preset_id}/regenerate": {
         parameters: {
             query?: never;
@@ -635,6 +656,46 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HardConstraints
+         * @description Rules every preset title must pass, whichever pool source found it (ADR 0008 §4).
+         *
+         *     - `required_genres`: a title must have every one.
+         *     - `required_keywords`: a title must have at least one. TMDB has many near-synonym keywords
+         *       ("christmas", "christmas eve", "christmas party"), so requiring all of them would match
+         *       almost nothing.
+         *     - `excluded_genres` / `excluded_keywords`: a title must have none.
+         *     - Years, runtime (minutes) and bounds are inclusive. `None` means no limit.
+         *     - `original_language` is an ISO 639-1 code, as TMDB uses (`ko`, `fr`).
+         *     - `max_popularity` is a ceiling on TMDB's popularity score ("hidden gems").
+         *
+         *     Anything exact or negated in a prompt belongs here, never in the mood text. See
+         *     `SoftPreferences`.
+         */
+        HardConstraints: {
+            /** Excluded Genres */
+            excluded_genres?: components["schemas"]["TmdbEntity"][];
+            /** Excluded Keywords */
+            excluded_keywords?: components["schemas"]["TmdbEntity"][];
+            /** Max Popularity */
+            max_popularity?: number | null;
+            /** Min Vote Count */
+            min_vote_count?: number | null;
+            /** Original Language */
+            original_language?: string | null;
+            /** Required Genres */
+            required_genres?: components["schemas"]["TmdbEntity"][];
+            /** Required Keywords */
+            required_keywords?: components["schemas"]["TmdbEntity"][];
+            /** Runtime Max */
+            runtime_max?: number | null;
+            /** Runtime Min */
+            runtime_min?: number | null;
+            /** Year From */
+            year_from?: number | null;
+            /** Year To */
+            year_to?: number | null;
+        };
         /** ImportIssueListResponse */
         ImportIssueListResponse: {
             /** Issues */
@@ -812,10 +873,26 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * Overrides
+         * @description User-only changes to the pipeline defaults. Only a hand edit sets these; compile never does.
+         *
+         *     `pool_shares` replaces the prompt type's default shares (`DEFAULT_POOL_SHARES`): the fraction
+         *     of the pool each source supplies, summing to 1. `weights` replaces individual scorer weights
+         *     and leaves the rest at the prompt type's defaults.
+         */
+        Overrides: {
+            /** Pool Shares */
+            pool_shares?: {
+                [key: string]: number;
+            } | null;
+            /** Weights */
+            weights?: {
+                [key: string]: number;
+            } | null;
+        };
         /** PresetCreateRequest */
         PresetCreateRequest: {
-            /** Criteria */
-            criteria?: string | null;
             /**
              * Media Type
              * @enum {string}
@@ -825,6 +902,10 @@ export interface components {
             min_rating?: number | null;
             /** Name */
             name: string;
+            /** Pick List Source Id */
+            pick_list_source_id?: string | null;
+            /** Prompt */
+            prompt?: string | null;
         };
         /** PresetListResponse */
         PresetListResponse: {
@@ -838,8 +919,6 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /** Criteria */
-            criteria?: string | null;
             /**
              * Id
              * Format: uuid
@@ -854,6 +933,20 @@ export interface components {
             min_rating?: number | null;
             /** Name */
             name: string;
+            /** Pick List Source Id */
+            pick_list_source_id?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+            recipe?: components["schemas"]["Recipe"] | null;
+            /**
+             * Recipe Edited
+             * @default false
+             */
+            recipe_edited: boolean;
+            /** Recipe Error */
+            recipe_error?: string | null;
+            /** Recipe Status */
+            recipe_status?: ("compiling" | "ready" | "failed") | null;
             /**
              * Updated At
              * Format: date-time
@@ -905,12 +998,56 @@ export interface components {
          * @description Partial update: omitted fields are left unchanged; `null` clears a nullable field.
          */
         PresetUpdateRequest: {
-            /** Criteria */
-            criteria?: string | null;
+            /**
+             * Discard Recipe Edits
+             * @default false
+             */
+            discard_recipe_edits: boolean;
             /** Min Rating */
             min_rating?: number | null;
             /** Name */
             name?: string;
+            /** Pick List Source Id */
+            pick_list_source_id?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+        };
+        /**
+         * Recipe
+         * @description The structured form of a catalog preset's prompt. See the module docstring.
+         */
+        Recipe: {
+            hard?: components["schemas"]["HardConstraints"];
+            overrides?: components["schemas"]["Overrides"];
+            /**
+             * Prompt Type
+             * @enum {string}
+             */
+            prompt_type: "like_title" | "topic" | "mood" | "taste_led" | "mixed";
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version: 1;
+            /** Seeds */
+            seeds?: components["schemas"]["SeedTitle"][];
+            soft?: components["schemas"]["SoftPreferences"];
+            /** Warnings */
+            warnings?: components["schemas"]["RecipeWarning"][];
+        };
+        /**
+         * RecipeWarning
+         * @description A name from the prompt that compile couldn't resolve and dropped (ADR 0008 §2).
+         */
+        RecipeWarning: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "keyword" | "person" | "seed" | "genre";
+            /** Name */
+            name: string;
         };
         /** RotateAddonTokenResponse */
         RotateAddonTokenResponse: {
@@ -959,6 +1096,21 @@ export interface components {
             status: string;
             /** Trigger */
             trigger: string;
+        };
+        /**
+         * SeedTitle
+         * @description A title the prompt names as a reference point ("like Bodies Bodies Bodies").
+         *
+         *     `query` is the name as the prompt wrote it. `match` is the best TMDB match by title, year and
+         *     popularity, and `alternatives` are the other likely matches, so the user can swap with one
+         *     click (ADR 0008 §2).
+         */
+        SeedTitle: {
+            /** Alternatives */
+            alternatives?: components["schemas"]["TitleRef"][];
+            match: components["schemas"]["TitleRef"];
+            /** Query */
+            query: string;
         };
         /** SelfPrioritiesOut */
         SelfPrioritiesOut: {
@@ -1050,6 +1202,30 @@ export interface components {
             preset_name?: string | null;
             /** Slot Id */
             slot_id: string;
+        };
+        /**
+         * SoftPreferences
+         * @description Parts of a recipe that only affect ranking, never what is allowed.
+         *
+         *     `mood_text` is the "feel" of the prompt, shown to users as "Feel". The scorer embeds it and
+         *     compares it with title embeddings (ADR 0011), so it may hold only topic, mood and style, for
+         *     example "melancholic road thrillers" or "Korean thrillers". Years, runtimes, languages and
+         *     anything negated must be hard constraints instead:
+         *
+         *     - Embeddings can't do negation. "no horror" in the mood text pulls titles *toward* horror.
+         *     - Constraint words ("1990s", "under 100 minutes") dilute the match without filtering anything.
+         *
+         *     `people` are preferred cast or crew ("Villeneuve-style"), not required ones.
+         */
+        SoftPreferences: {
+            /** Genres */
+            genres?: components["schemas"]["TmdbEntity"][];
+            /** Keywords */
+            keywords?: components["schemas"]["TmdbEntity"][];
+            /** Mood Text */
+            mood_text?: string | null;
+            /** People */
+            people?: components["schemas"]["TmdbEntity"][];
         };
         /** SourceCreateRequest */
         SourceCreateRequest: {
@@ -1163,6 +1339,33 @@ export interface components {
              * @enum {string}
              */
             role: "self" | "taste" | "pick_list";
+        };
+        /**
+         * TitleRef
+         * @description A TMDB title.
+         */
+        TitleRef: {
+            /**
+             * Media Type
+             * @enum {string}
+             */
+            media_type: "movie" | "series";
+            /** Name */
+            name: string;
+            /** Tmdb Id */
+            tmdb_id: number;
+            /** Year */
+            year?: number | null;
+        };
+        /**
+         * TmdbEntity
+         * @description A TMDB keyword, genre or person: its ID, and the name it was resolved from.
+         */
+        TmdbEntity: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
         };
         /** UpdateSettingsRequest */
         UpdateSettingsRequest: {
@@ -1594,6 +1797,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LatestPresetJobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_preset_recipe_api_presets__preset_id__recipe_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Recipe"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetOut"];
                 };
             };
             /** @description Validation Error */

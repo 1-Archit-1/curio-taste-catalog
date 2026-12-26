@@ -3,13 +3,16 @@
 import asyncio
 import logging
 from collections.abc import Sequence
+from typing import Any
 from urllib.parse import unquote
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from curio.db.models.catalogs import CatalogPreset, Veto
+from curio.recipes import Recipe, blank_recipe
 from curio.repositories import catalogs as catalogs_repo
+from curio.repositories import sources as sources_repo
 from curio.repositories.catalogs import (
     FIXED_SLOTS,
     FIXED_SLOTS_BY_ID,
@@ -31,6 +34,8 @@ __all__ = [
     "FIXED_SLOTS",
     "FIXED_SLOTS_BY_ID",
     "CatalogPreset",
+    "InvalidPickListError",
+    "RecipeEditsWouldBeLostError",
     "SlotDefinition",
     "SlotRow",
     "assign_slot",
@@ -48,9 +53,18 @@ __all__ = [
     "query_slot_catalog",
     "record_served_titles_best_effort",
     "resolve_poster_url",
+    "set_recipe",
     "update_preset",
     "upsert_veto",
 ]
+
+
+class RecipeEditsWouldBeLostError(Exception):
+    """Raised when a prompt edit would discard a hand-edited recipe without the discard flag."""
+
+
+class InvalidPickListError(ValueError):
+    """Raised when a preset is linked to a source that isn't one of the user's Pick lists."""
 
 
 def _require_slot(slot_id: str) -> SlotDefinition:
@@ -104,6 +118,19 @@ async def get_preset(
     return await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
 
 
+def _normalize_prompt(prompt: str | None) -> str | None:
+    """A blank prompt is stored as NULL."""
+    if prompt is None:
+        return None
+    return prompt.strip() or None
+
+
+async def _check_pick_list(session: AsyncSession, *, user_id: UUID, source_id: UUID) -> None:
+    pair = await sources_repo.get_user_source(session, user_id=user_id, source_id=source_id)
+    if pair is None or pair[1].role != "pick_list":
+        raise InvalidPickListError("Choose one of your Pick list sources.")
+
+
 async def create_preset(
     session: AsyncSession,
     *,
@@ -111,20 +138,30 @@ async def create_preset(
     name: str,
     media_type: str,
     min_rating: float | None = None,
-    criteria: str | None = None,
+    prompt: str | None = None,
+    pick_list_source_id: UUID | None = None,
 ) -> CatalogPreset:
+    """Create a preset. A blank prompt gets the ready `taste_led` recipe at once (no LLM)."""
     if media_type not in VALID_MEDIA_TYPES:
         raise ValueError(f"invalid media_type '{media_type}'")
     cleaned_name = name.strip()
     if not cleaned_name:
         raise ValueError("preset name cannot be empty")
+    if pick_list_source_id is not None:
+        await _check_pick_list(session, user_id=user_id, source_id=pick_list_source_id)
+    prompt = _normalize_prompt(prompt)
+    # TODO(#23 PR 2): a non-empty prompt enqueues `compile` and starts as `compiling`.
+    blank = prompt is None
     return await catalogs_repo.create_preset(
         session,
         user_id=user_id,
         name=cleaned_name,
         media_type=media_type,
         min_rating=min_rating,
-        criteria=criteria,
+        prompt=prompt,
+        pick_list_source_id=pick_list_source_id,
+        recipe=blank_recipe().model_dump(mode="json") if blank else None,
+        recipe_status="ready" if blank else None,
     )
 
 
@@ -135,19 +172,74 @@ async def update_preset(
     preset_id: UUID,
     name: str | UnsetType = UNSET,
     min_rating: float | None | UnsetType = UNSET,
-    criteria: str | None | UnsetType = UNSET,
+    prompt: str | None | UnsetType = UNSET,
+    pick_list_source_id: UUID | None | UnsetType = UNSET,
+    discard_recipe_edits: bool = False,
 ) -> CatalogPreset | None:
+    """Partially update a preset.
+
+    Changing the prompt of a hand-edited recipe raises `RecipeEditsWouldBeLostError` unless
+    `discard_recipe_edits` is set (ADR 0008 §2). Clearing the prompt replaces the recipe with the
+    blank `taste_led` one.
+    """
     if not isinstance(name, UnsetType):
         name = name.strip()
         if not name:
             raise ValueError("preset name cannot be empty")
+    if not isinstance(pick_list_source_id, UnsetType) and pick_list_source_id is not None:
+        await _check_pick_list(session, user_id=user_id, source_id=pick_list_source_id)
+    recipe: dict[str, Any] | None | UnsetType = UNSET
+    recipe_status: str | None | UnsetType = UNSET
+    recipe_error: str | None | UnsetType = UNSET
+    recipe_edited: bool | UnsetType = UNSET
+    if not isinstance(prompt, UnsetType):
+        prompt = _normalize_prompt(prompt)
+        current = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
+        if current is None:
+            return None
+        if prompt != current.prompt:
+            if current.recipe_edited and not discard_recipe_edits:
+                raise RecipeEditsWouldBeLostError(
+                    "This preset's recipe was edited by hand. Changing the prompt replaces "
+                    "those edits; set discard_recipe_edits to confirm."
+                )
+            if prompt is None:
+                recipe = blank_recipe().model_dump(mode="json")
+                recipe_status, recipe_error, recipe_edited = "ready", None, False
+            # TODO(#23 PR 2): a non-empty prompt enqueues `compile` and sets `compiling`. The
+            # previous recipe, and any hand edits, stay until that compile succeeds.
     return await catalogs_repo.update_preset(
         session,
         user_id=user_id,
         preset_id=preset_id,
         name=name,
         min_rating=min_rating,
-        criteria=criteria,
+        prompt=prompt,
+        pick_list_source_id=pick_list_source_id,
+        recipe=recipe,
+        recipe_status=recipe_status,
+        recipe_error=recipe_error,
+        recipe_edited=recipe_edited,
+    )
+
+
+async def set_recipe(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    recipe: Recipe,
+) -> CatalogPreset | None:
+    """Store a hand-edited recipe. It is ready at once and survives prompt edits until the user
+    recompiles (ADR 0008 §2)."""
+    return await catalogs_repo.update_preset(
+        session,
+        user_id=user_id,
+        preset_id=preset_id,
+        recipe=recipe.model_dump(mode="json"),
+        recipe_status="ready",
+        recipe_error=None,
+        recipe_edited=True,
     )
 
 

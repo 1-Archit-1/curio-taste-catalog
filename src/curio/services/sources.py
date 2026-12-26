@@ -36,6 +36,7 @@ from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import MediaType, TmdbAuthError, TmdbClient, TmdbRef
 from curio.db.models.jobs import Job
 from curio.db.models.sources import ImportIssue, Source, SourceItem, UserSource
+from curio.repositories import catalogs as catalogs_repo
 from curio.repositories import sources as sources_repo
 from curio.services import keys as keys_service
 from curio.settings import Settings
@@ -431,9 +432,13 @@ async def subscribe_user_to_source(
     """Link the user to the source with `role`. Only an owned source's owner may subscribe."""
     if source.owner_user_id is not None and source.owner_user_id != user_id:
         raise SourceNotFoundError("Source not found.")
-    return await sources_repo.upsert_user_source(
+    user_source = await sources_repo.upsert_user_source(
         session, user_id=user_id, source_id=source.id, role=role
     )
+    if role != "pick_list":
+        # Re-subscribing can change the role of an existing subscription.
+        await catalogs_repo.unlink_pick_list_source(session, user_id=user_id, source_id=source.id)
+    return user_source
 
 
 async def list_user_sources(session: AsyncSession, *, user_id: UUID) -> list[SourceSummary]:
@@ -463,6 +468,8 @@ async def update_source_role(
         await sources_repo.delete_user_source_priorities_for_source(
             session, user_id=user_id, source_id=source_id
         )
+    if role != "pick_list":
+        await catalogs_repo.unlink_pick_list_source(session, user_id=user_id, source_id=source_id)
     # Becoming `self` writes history; leaving `self` removes what this source wrote.
     await resync_watch_history(session, user_id=user_id)
     return SourceSummary(source=source, user_source=updated)
