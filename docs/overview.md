@@ -6,7 +6,7 @@ Each step below is marked **Built**, **Next** (decided, with an issue open) or *
 
 ## What Curio does
 
-Curio is a self-hosted addon for Stremio and Nuvio. It learns what you like from your watch history and serves up to six rows of recommendations, three for movies and three for series, inside the app you already use. You decide what each row is about by writing a short prompt such as "melancholic road thrillers", "shows which are christmas themed" or "something I'd love". Several people can share one Curio server, and each gets their own rows.
+Curio is a self-hosted addon for Stremio and Nuvio. It learns what you like from your watch history and serves up to six catalogs of recommendations, three for movies and three for series, shown as rows inside the app you already use. You decide what each catalog is about by writing a short prompt such as "melancholic road thrillers", "shows which are christmas themed" or "something I'd love". Several people can share one Curio server, and each gets their own catalogs.
 
 Each user brings their own keys: a TMDB key (required) and, optionally, an LLM key (Gemini, OpenAI, Anthropic or OpenRouter). Keys are stored encrypted, and only background workers can read them ([ADR 0002](adr/0002-per-user-api-keys.md)).
 
@@ -35,15 +35,15 @@ From that history Curio derives two things:
 
 Titles are identified by their TMDB ID ([ADR 0007](adr/0007-titles-keyed-by-tmdb.md)). Title details (genres, keywords, director, overview, ratings) are fetched from TMDB once and cached for everyone.
 
-### 2. You set up rows (Built; prompts Next)
+### 2. You set up catalog presets (Built; prompts Next)
 
-A **row** is a media type (movie or series), a name and a prompt. You choose which row appears in each of the six fixed **positions in Nuvio** (`Curio Movies 1–3`, `Curio Series 1–3`). In the code a row is a `preset` and a position is a `slot`.
+A **catalog preset** ("preset" for short) is a media type (movie or series), a name and a prompt. You choose which preset each of the six fixed **catalog slots** shows (`Curio Movies 1–3`, `Curio Series 1–3`). Stremio, Nuvio and other addon apps show each slot as a row.
 
-Today a row's prompt is stored but not yet used. The prompt box and recipe editing arrive in [#24](https://github.com/1-Archit-1/curio-taste-catalog/issues/24).
+Today a preset's prompt is stored but not yet used. The prompt box and recipe editing arrive in [#24](https://github.com/1-Archit-1/curio-taste-catalog/issues/24).
 
 ### 3. The prompt becomes a recipe (Next: [#23](https://github.com/1-Archit-1/curio-taste-catalog/issues/23), [ADR 0008](adr/0008-preset-prompts-compile-to-recipes.md))
 
-When you save a prompt, a background job asks your LLM, once, to turn it into a **recipe**. A recipe is a structured description of what the row should contain:
+When you save a prompt, a background job asks your LLM, once, to turn it into a **recipe**. A recipe is a structured description of what the preset's titles should contain:
 
 - **Prompt type:** `like_title`, `topic`, `mood`, `taste_led` or `mixed`.
 - **Seed titles,** resolved to TMDB IDs ("like Bodies Bodies Bodies").
@@ -59,7 +59,7 @@ For example, "90s Korean thrillers under 100 minutes, no horror" becomes:
 
 Anything exact or negated goes into constraints. Only the "feel" goes into mood text, because that's the part embeddings are good at.
 
-You can see the recipe (shown as "How Curio read your prompt") and fix it by hand. A blank prompt needs no LLM: it gets a ready-made `taste_led` recipe that follows your taste alone. Compiling is the only step of regular row generation that spends LLM tokens.
+You can see the recipe (shown as "How Curio read your prompt") and fix it by hand. A blank prompt needs no LLM: it gets a ready-made `taste_led` recipe that follows your taste alone. Compiling is the only step of regular generation that spends LLM tokens.
 
 ### 4. A pool is gathered (Built in basic form; recipe-driven retrieval Next: [#7](https://github.com/1-Archit-1/curio-taste-catalog/issues/7))
 
@@ -73,7 +73,7 @@ Today's **starter** pipeline does a simple version of the second item only: TMDB
 
 ### 5. Filter, embed, score, pick (Embedding Built: [#41](https://github.com/1-Archit-1/curio-taste-catalog/issues/41); filter, score and pick Next: [#7](https://github.com/1-Archit-1/curio-taste-catalog/issues/7))
 
-1. **Filter.** Every title in the pool must pass the recipe's hard constraints, whichever source found it, and must not be excluded. If too few pass, the row is short rather than padded with off-prompt titles.
+1. **Filter.** Every title in the pool must pass the recipe's hard constraints, whichever source found it, and must not be excluded. If too few pass, the preset gets fewer titles rather than padded with off-prompt titles.
 2. **Embed.** Each title gets a vector, a list of 768 numbers that places similar titles near each other. It's computed from the title's genres, keywords, director and overview by a small model that runs on the worker's CPU (`embeddinggemma-300m`). It needs no API key, and each title is embedded once for everyone ([ADR 0011](adr/0011-local-embedding-model.md)). The worker downloads the model (about 1.26 GB) the first time it embeds, and keeps it in a shared volume.
 3. **Score.** The same scorer is used everywhere ([ADR 0008](adr/0008-preset-prompts-compile-to-recipes.md) §5). It combines:
    - **Prompt match:** how close the title's vector is to the mood text's vector and to the seeds.
@@ -82,17 +82,17 @@ Today's **starter** pipeline does a simple version of the second item only: TMDB
    - **A popularity adjustment:** a strong penalty for "hidden gems" prompts, none for topic prompts.
 
    The prompt type decides how much each part counts.
-4. **Pick.** The top 50 become the **row titles**, chosen with a diversity pass, so a row isn't one franchise or one director.
+4. **Pick.** The top 50 become the **preset titles**, chosen with a diversity pass, so a catalog isn't one franchise or one director.
 
 The filters decide what's allowed, TMDB decides what's considered, and the mood text helps decide the order. TMDB can't search by vector, so the embedding ranks the pool and doesn't find titles itself. Searching Curio's own cache by vector is planned for later.
 
-This **baseline** pipeline calls no chat LLM, so it needs only your TMDB key. It also refills rows automatically when they run low, for example after you watch or veto titles. If a run stops finding new titles, the row is marked **exhausted** (shown as "Out of new titles") and automatic refills pause until you change the prompt.
+This **baseline** pipeline calls no chat LLM, so it needs only your TMDB key. It also refills presets automatically when they run low, for example after you watch or veto titles. If a run stops finding new titles, the preset is marked **exhausted** (shown as "Out of new titles") and automatic refills pause until you change the prompt.
 
-### 6. Nuvio shows the rows (Built)
+### 6. Your app shows the catalogs (Built)
 
 You add Curio to Stremio or Nuvio with a private addon URL that contains a random token. Nuvio can't log in, so the token identifies you. You can revoke it.
 
-When Nuvio asks for a row, Curio reads the stored row titles for the row in that position, drops anything now excluded, and returns them page by page. No generation or LLM call happens at request time. Curio only serves titles that have an IMDb ID, since that's how the apps identify titles, and it records which titles it served.
+When the app asks for a catalog, Curio reads the stored preset titles for the preset in that slot, drops anything now excluded, and returns them page by page. No generation or LLM call happens at request time. Curio only serves titles that have an IMDb ID, since that's how the apps identify titles, and it records which titles it served.
 
 ### 7. Later: the agent and taste memory (Planned: [#8](https://github.com/1-Archit-1/curio-taste-catalog/issues/8)–[#11](https://github.com/1-Archit-1/curio-taste-catalog/issues/11))
 
@@ -109,7 +109,7 @@ When Nuvio asks for a row, Curio reads the stored row titles for the row in that
 | Compiling a prompt into a recipe | worker | TMDB + LLM key |
 | Baseline generation and refills | worker | TMDB key only |
 | Agent generation | worker | TMDB + LLM key |
-| Serving rows to Nuvio | API (request) | nothing, since it reads stored rows |
+| Serving catalogs to Nuvio | API (request) | nothing, since it reads stored titles |
 
 Background work runs as **jobs** in a Postgres-backed queue, and their progress streams live to the browser. Without a key, a job waits paused and resumes when you add the key. See [`architecture.md`](architecture.md#background-jobs) for how that works.
 

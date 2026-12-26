@@ -380,7 +380,7 @@ describe("CatalogsPage", () => {
     expect(screen.getByText("Blade Runner")).toBeInTheDocument();
 
     // Assign a series slot to Sci-Fi Series.
-    const seriesSlotSelect = screen.getByLabelText("Row for Curio Series 1");
+    const seriesSlotSelect = screen.getByLabelText("Preset for Curio Series 1");
     await user.selectOptions(
       seriesSlotSelect,
       "22222222-2222-2222-2222-222222222222",
@@ -390,10 +390,10 @@ describe("CatalogsPage", () => {
     ).toBeInTheDocument();
 
     // Create a new preset.
-    await user.type(screen.getByLabelText("Row name"), "Indie Gems");
+    await user.type(screen.getByLabelText("Preset name"), "Indie Gems");
     await user.selectOptions(screen.getByLabelText("Media type"), "movie");
     await user.type(screen.getByLabelText("Min rating (optional)"), "7.8");
-    await user.click(screen.getByRole("button", { name: "Create Row" }));
+    await user.click(screen.getByRole("button", { name: "Create Preset" }));
     expect(
       await screen.findByText('Created "Indie Gems".'),
     ).toBeInTheDocument();

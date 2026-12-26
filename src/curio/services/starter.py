@@ -55,7 +55,7 @@ async def run_starter_pipeline(
     if not seeds:
         await emit_step(
             "seeds",
-            "No watched titles found in history; 0 row titles saved",
+            "No watched titles found in history; 0 preset titles saved",
             {"count": 0},
         )
         return None
@@ -129,6 +129,6 @@ async def run_starter_pipeline(
 
     return (
         "saved",
-        f"Saved {len(top_candidates)} row titles",
+        f"Saved {len(top_candidates)} preset titles",
         {"saved_count": len(top_candidates)},
     )

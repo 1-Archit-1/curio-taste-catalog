@@ -49,13 +49,14 @@ Rules:
 
 ## Names in code
 
-[`GLOSSARY.md`](../GLOSSARY.md) defines the words used in the UI, docs and issues. Some code names predate it and were kept, because renaming tables and API routes would change no behaviour:
+[`GLOSSARY.md`](../GLOSSARY.md) defines the words used in the UI, docs and issues. Some code names predate it:
 
 | Glossary term | In code |
 | --- | --- |
-| Row | `preset` (`presets`, `/api/presets`) |
-| Position in Nuvio | `slot` (`slots`, `/api/slots`) |
-| Row titles | `catalog_candidates`, `/api/presets/{id}/candidates` |
+| Catalog preset ("preset") | `preset` (`presets`, `/api/presets`) |
+| Catalog slot | `slot` (`slots`, `/api/slots`); IDs such as `curio_movie_1` are what addon apps request |
+| Preset titles | `catalog_candidates`, `/api/presets/{id}/candidates` |
+| Rank | `catalog_candidates.position` |
 | My history, Inspiration, Pick list | source roles `self`, `taste`, `pick_list` |
 | Match options | `import_issues.candidate_matches` |
 

@@ -1,6 +1,6 @@
 # Curio
 
-Curio is a self-hosted Stremio/Nuvio addon that serves each user rows of movie and series recommendations built from their own taste. These are the words to use for its concepts in docs, issues, UI text and conversation.
+Curio is a self-hosted Stremio/Nuvio addon that serves each user catalogs of movie and series recommendations built from their own taste. These are the words to use for its concepts in docs, issues, UI text and conversation.
 
 ## Taste
 
@@ -20,7 +20,7 @@ The role of someone else's source (usually a friend's) whose high ratings count 
 _Avoid_: Taste source, friend source
 
 **Pick list**:
-The role of a source whose titles can be recommended directly in a row.
+The role of a source whose titles can be recommended directly in a catalog preset.
 _Avoid_: Candidates, candidate source, pool
 
 **Watch history**:
@@ -28,7 +28,7 @@ A user's titles merged from all their My history sources, using the priority ord
 _Avoid_: Library, diary
 
 **Veto**:
-A user's mark on a title, either "Seen" or "Not for me", that keeps it out of their rows.
+A user's mark on a title, either "Seen" or "Not for me", that keeps it out of their catalogs.
 
 **Exclusion**:
 A title that is never recommended to a user: watched, dropped or vetoed.
@@ -37,22 +37,26 @@ A title that is never recommended to a user: watched, dropped or vetoed.
 Titles that count against similar titles: low ratings, dropped series and "Not for me" vetoes.
 _Avoid_: Dislikes, negative history
 
-## Rows
+## Catalogs
 
-**Row**:
-A user's definition of one recommendation row: a media type, a name and a prompt.
-_Avoid_: Preset (in UI text and docs), catalog
+**Catalog slot**:
+One of the six catalogs Curio declares in its addon manifest (three for movies, three for series), which Stremio, Nuvio and other addon apps show as a row of titles. A user fills each slot by choosing which of their catalog presets it shows.
+_Avoid_: Row, position, Nuvio position, shelf
 
-**Position in Nuvio**:
-One of six fixed places (three for movies, three for series) where a user's rows appear in Stremio or Nuvio, each showing one row.
-_Avoid_: Slot (in UI text and docs)
+**Catalog preset**:
+A user's saved definition of what a catalog slot shows: a media type, a name and a prompt. "Preset" for short.
+_Avoid_: Row, row definition
 
-**Row titles**:
-The titles stored for a row, which are what Nuvio shows.
-_Avoid_: Candidates, results
+**Preset titles**:
+The ranked titles stored for a catalog preset, which are what its catalog slot serves. They belong to the preset, not the slot.
+_Avoid_: Candidates, row titles, results
+
+**Rank**:
+A title's place among its preset titles.
+_Avoid_: Position
 
 **Recipe**:
-The structured form of a row's prompt: its prompt type, seed titles, hard constraints and soft preferences. Shown to users as "How Curio read your prompt".
+The structured form of a preset's prompt: its prompt type, seed titles, hard constraints and soft preferences. Shown to users as "How Curio read your prompt".
 _Avoid_: Query, plan
 
 **Prompt type**:
@@ -62,7 +66,7 @@ The kind of request a prompt makes: like a title, a topic, a mood, taste-led or 
 A title named in a prompt as a reference point ("like Bodies Bodies Bodies").
 
 **Hard constraint**:
-A rule in a recipe that every row title must pass, such as a year range, language or excluded genre.
+A rule in a recipe that every preset title must pass, such as a year range, language or excluded genre.
 _Avoid_: Filter (for the recipe part)
 
 **Soft preference**:
@@ -73,12 +77,12 @@ The short "feel" part of a recipe, matched against title embeddings. Shown to us
 _Avoid_: Vibe, description
 
 **Exhausted**:
-The state of a row whose refills stopped finding new titles. Shown to users as "Out of new titles".
+The state of a preset whose refills stopped finding new titles. Shown to users as "Out of new titles".
 
 ## Generation
 
 **Pool**:
-The titles gathered for a row before filtering, scoring and picking.
+The titles gathered for a preset before filtering, scoring and picking.
 _Avoid_: Candidates, candidate pool
 
 **Embedding**:
@@ -86,10 +90,10 @@ A 768-number vector per title, or per mood text, that places similar ones near e
 _Avoid_: Vector (alone), profile
 
 **Baseline**:
-The way of generating row titles that calls no chat LLM and needs only a TMDB key.
+The way of generating preset titles that calls no chat LLM and needs only a TMDB key.
 
 **Agent**:
-The way of generating row titles that uses the user's LLM to search further than the baseline.
+The way of generating preset titles that uses the user's LLM to search further than the baseline.
 
 **Match options**:
 The TMDB titles offered when a title from an export didn't match one confidently.
