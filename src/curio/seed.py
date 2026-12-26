@@ -9,7 +9,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from curio.db.models.catalogs import Preset
+from curio.db.models.catalogs import CatalogPreset
 from curio.db.models.users import User
 from curio.repositories import catalogs as catalogs_repo
 from curio.repositories import users as users_repo
@@ -634,7 +634,7 @@ async def _ensure_preset(
     media_type: str,
     min_rating: float | None,
     criteria: str | None,
-) -> Preset:
+) -> CatalogPreset:
     existing = await catalogs_repo.get_preset_by_name(
         session,
         user_id=user_id,
@@ -729,13 +729,13 @@ async def seed_demo(session: AsyncSession, *, username: str = "demo") -> DemoSee
     ]
     await catalogs_repo.insert_slots_ignore_conflicts(session, slot_rows)
 
-    candidate_rows: list[dict[str, object]] = [
+    title_rows: list[dict[str, object]] = [
         {
             "user_id": user.id,
             "preset_id": movie_preset.id,
             "media_type": "movie",
             "tmdb_id": item["tmdb_id"],
-            "position": idx,
+            "rank": idx,
             "blurb": f"Curated pick #{idx + 1} for Late Night Thrillers.",
         }
         for idx, item in enumerate(_DEMO_MOVIES)
@@ -745,12 +745,12 @@ async def seed_demo(session: AsyncSession, *, username: str = "demo") -> DemoSee
             "preset_id": series_preset.id,
             "media_type": "series",
             "tmdb_id": item["tmdb_id"],
-            "position": idx,
+            "rank": idx,
             "blurb": f"Curated pick #{idx + 1} for Prestige Sci-Fi.",
         }
         for idx, item in enumerate(_DEMO_SERIES)
     ]
-    await catalogs_repo.insert_candidates_ignore_conflicts(session, candidate_rows)
+    await catalogs_repo.insert_preset_titles_ignore_conflicts(session, title_rows)
 
     now = datetime.now(UTC)
     watch_history_rows: list[dict[str, object]] = [

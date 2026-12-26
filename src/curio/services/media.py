@@ -37,7 +37,7 @@ from curio.settings import Settings
 
 MediaKey = tuple[str, int]
 HYDRATE_CONCURRENCY = 8
-# Extra candidates hydrated per chunk beyond what is still needed, to cover titles that turn out
+# Extra titles hydrated per chunk beyond what is still needed, to cover titles that turn out
 # to have no IMDb ID and so can't be served.
 HYDRATE_BUFFER = 3
 

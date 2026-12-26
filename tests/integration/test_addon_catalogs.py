@@ -8,10 +8,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.catalogs import (
-    CatalogCandidate,
+    CatalogPreset,
+    CatalogSlot,
     MediaItem,
-    Preset,
-    Slot,
+    PresetTitle,
     WatchHistory,
 )
 from curio.seed import seed_demo
@@ -137,12 +137,12 @@ async def test_catalog_serving_pagination_min_rating_posters_and_errors(
             description=f"Desc {idx}",
         )
         session.add(
-            CatalogCandidate(
+            PresetTitle(
                 user_id=user.id,
                 preset_id=preset.id,
                 media_type="movie",
                 tmdb_id=_tmdb(imdb_id),
-                position=idx,
+                rank=idx,
                 blurb=f"Blurb {idx}" if idx == 0 else None,
             )
         )
@@ -157,12 +157,12 @@ async def test_catalog_serving_pagination_min_rating_posters_and_errors(
             rating=bad_rating,
         )
         session.add(
-            CatalogCandidate(
+            PresetTitle(
                 user_id=user.id,
                 preset_id=preset.id,
                 media_type="movie",
                 tmdb_id=_tmdb(imdb_id),
-                position=100 + idx,
+                rank=100 + idx,
             )
         )
     await session.flush()
@@ -236,12 +236,12 @@ async def test_zero_leakage_of_excluded_titles(
     for idx, (imdb_id, name) in enumerate(titles):
         await _add_media_item(session, imdb_id=imdb_id, media_type="movie", name=name)
         session.add(
-            CatalogCandidate(
+            PresetTitle(
                 user_id=user.id,
                 preset_id=preset.id,
                 media_type="movie",
                 tmdb_id=_tmdb(imdb_id),
-                position=idx,
+                rank=idx,
             )
         )
     await session.flush()
@@ -326,8 +326,8 @@ async def test_unveto_preserves_watch_history(
     )
     await _add_media_item(session, imdb_id="tt6000001", media_type="movie", name="Already Watched")
     session.add(
-        CatalogCandidate(
-            user_id=user.id, preset_id=preset.id, media_type="movie", tmdb_id=6000001, position=0
+        PresetTitle(
+            user_id=user.id, preset_id=preset.id, media_type="movie", tmdb_id=6000001, rank=0
         )
     )
     session.add(
@@ -407,12 +407,16 @@ async def test_seed_demo_is_idempotent(session: AsyncSession) -> None:
 
     preset_count = (
         await session.execute(
-            select(func.count()).select_from(Preset).where(Preset.user_id == first.user.id)
+            select(func.count())
+            .select_from(CatalogPreset)
+            .where(CatalogPreset.user_id == first.user.id)
         )
     ).scalar_one()
     slot_count = (
         await session.execute(
-            select(func.count()).select_from(Slot).where(Slot.user_id == first.user.id)
+            select(func.count())
+            .select_from(CatalogSlot)
+            .where(CatalogSlot.user_id == first.user.id)
         )
     ).scalar_one()
     assert preset_count == 2
@@ -433,7 +437,7 @@ async def test_control_plane_requires_auth(client: httpx.AsyncClient) -> None:
     assert (await client.put("/api/vetoes/movie/133093", json={"kind": "seen"})).status_code == 401
 
 
-async def test_control_plane_presets_slots_candidates_vetoes_and_isolation(
+async def test_control_plane_presets_slots_titles_vetoes_and_isolation(
     client: httpx.AsyncClient,
     session: AsyncSession,
 ) -> None:
@@ -504,7 +508,7 @@ async def test_control_plane_presets_slots_candidates_vetoes_and_isolation(
         await client.patch(f"/api/presets/{missing_id}", json={"name": "Nope"})
     ).status_code == 404
     assert (await client.delete(f"/api/presets/{missing_id}")).status_code == 404
-    assert (await client.get(f"/api/presets/{missing_id}/candidates")).status_code == 404
+    assert (await client.get(f"/api/presets/{missing_id}/titles")).status_code == 404
 
     # Slot assignment: success, unknown slot 404, media_type mismatch 400, missing preset 400
     assign_resp = await client.put(
@@ -525,33 +529,33 @@ async def test_control_plane_presets_slots_candidates_vetoes_and_isolation(
         await client.put("/api/slots/curio_movie_2", json={"preset_id": missing_id})
     ).status_code == 400
 
-    # Add candidates directly to Alice's movie preset
+    # Add preset titles directly to Alice's movie preset
     movie_preset_uuid = UUID(movie_preset["id"])
     session.add_all(
         [
-            CatalogCandidate(
+            PresetTitle(
                 user_id=alice.user.id,
                 preset_id=movie_preset_uuid,
                 media_type="movie",
                 tmdb_id=8100001,
-                position=1,
+                rank=1,
                 blurb="First pick",
             ),
-            CatalogCandidate(
+            PresetTitle(
                 user_id=alice.user.id,
                 preset_id=movie_preset_uuid,
                 media_type="movie",
                 tmdb_id=8100002,
-                position=2,
+                rank=2,
                 blurb="Second pick",
             ),
         ]
     )
     await session.flush()
 
-    cand_resp = await client.get(f"/api/presets/{movie_preset['id']}/candidates")
+    cand_resp = await client.get(f"/api/presets/{movie_preset['id']}/titles")
     assert cand_resp.status_code == 200
-    cands = cand_resp.json()["candidates"]
+    cands = cand_resp.json()["titles"]
     assert len(cands) == 2
     assert cands[0]["imdb_id"] == "tt8100001"
     assert cands[0]["tmdb_id"] == 8100001
@@ -566,8 +570,8 @@ async def test_control_plane_presets_slots_candidates_vetoes_and_isolation(
     assert veto_resp.status_code == 200
     assert veto_resp.json() == {"media_type": "movie", "tmdb_id": 8100001, "kind": "seen"}
 
-    cands_after_veto = (await client.get(f"/api/presets/{movie_preset['id']}/candidates")).json()[
-        "candidates"
+    cands_after_veto = (await client.get(f"/api/presets/{movie_preset['id']}/titles")).json()[
+        "titles"
     ]
     assert cands_after_veto[0]["veto_kind"] == "seen"
 
@@ -577,8 +581,8 @@ async def test_control_plane_presets_slots_candidates_vetoes_and_isolation(
     # Idempotent delete
     assert (await client.delete("/api/vetoes/movie/8100001")).status_code == 200
 
-    cands_after_undo = (await client.get(f"/api/presets/{movie_preset['id']}/candidates")).json()[
-        "candidates"
+    cands_after_undo = (await client.get(f"/api/presets/{movie_preset['id']}/titles")).json()[
+        "titles"
     ]
     assert cands_after_undo[0]["veto_kind"] is None
 
@@ -589,7 +593,7 @@ async def test_control_plane_presets_slots_candidates_vetoes_and_isolation(
         await client.patch(f"/api/presets/{movie_preset['id']}", json={"name": "Hijack"})
     ).status_code == 404
     assert (await client.delete(f"/api/presets/{movie_preset['id']}")).status_code == 404
-    assert (await client.get(f"/api/presets/{movie_preset['id']}/candidates")).status_code == 404
+    assert (await client.get(f"/api/presets/{movie_preset['id']}/titles")).status_code == 404
     assert (
         await client.put("/api/slots/curio_movie_1", json={"preset_id": movie_preset["id"]})
     ).status_code == 400
@@ -712,14 +716,14 @@ async def test_titles_are_keyed_by_tmdb_and_imdb_is_only_needed_to_serve(
     )
     session.add_all(
         [
-            CatalogCandidate(
-                user_id=user.id, preset_id=movies.id, media_type="movie", tmdb_id=4242, position=0
+            PresetTitle(
+                user_id=user.id, preset_id=movies.id, media_type="movie", tmdb_id=4242, rank=0
             ),
-            CatalogCandidate(
-                user_id=user.id, preset_id=movies.id, media_type="movie", tmdb_id=4343, position=1
+            PresetTitle(
+                user_id=user.id, preset_id=movies.id, media_type="movie", tmdb_id=4343, rank=1
             ),
-            CatalogCandidate(
-                user_id=user.id, preset_id=series.id, media_type="series", tmdb_id=4242, position=0
+            PresetTitle(
+                user_id=user.id, preset_id=series.id, media_type="series", tmdb_id=4242, rank=0
             ),
         ]
     )
@@ -731,9 +735,9 @@ async def test_titles_are_keyed_by_tmdb_and_imdb_is_only_needed_to_serve(
     ).json()["metas"]
     assert [m["id"] for m in movie_metas] == ["tt5100001"]
 
-    # ...but still appear as candidates in the control plane and can be vetoed.
+    # ...but still appear as preset titles in the control plane and can be vetoed.
     await _login(client, provisioned.login_token)
-    cands = (await client.get(f"/api/presets/{movies.id}/candidates")).json()["candidates"]
+    cands = (await client.get(f"/api/presets/{movies.id}/titles")).json()["titles"]
     assert [(c["tmdb_id"], c["imdb_id"]) for c in cands] == [(4242, "tt5100001"), (4343, None)]
     assert (
         await client.put("/api/vetoes/movie/4343", json={"kind": "not_for_me"})

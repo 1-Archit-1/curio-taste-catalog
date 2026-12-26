@@ -1,4 +1,4 @@
-"""Catalog, preset, slot, candidate, and veto schemas for the control-plane API."""
+"""Catalog preset, catalog slot, preset title, and veto schemas for the control-plane API."""
 
 from datetime import datetime
 from typing import Literal
@@ -78,7 +78,7 @@ class SlotListResponse(BaseModel):
     slots: list[SlotOut]
 
 
-class CandidateOut(BaseModel):
+class PresetTitleOut(BaseModel):
     media_type: MediaType
     tmdb_id: int
     imdb_id: str | None = None
@@ -88,14 +88,14 @@ class CandidateOut(BaseModel):
     description: str | None = None
     rating: float | None = None
     blurb: str | None = None
-    position: int
+    rank: int
     watch_status: str | None = None
     veto_kind: VetoKind | None = None
 
 
-class CandidateListResponse(BaseModel):
+class PresetTitleListResponse(BaseModel):
     preset_id: UUID
-    candidates: list[CandidateOut]
+    titles: list[PresetTitleOut]
 
 
 class VetoRequest(BaseModel):

@@ -93,15 +93,15 @@ class MediaItem(Base):
     )
 
 
-class Preset(Base):
-    """Per-user catalog curation preset."""
+class CatalogPreset(Base):
+    """A catalog preset: what one of a user's catalog slots shows (GLOSSARY.md)."""
 
-    __tablename__ = "presets"
+    __tablename__ = "catalog_presets"
     __table_args__ = (
-        CheckConstraint(_MEDIA_TYPE_CHECK, name="presets_media_type_check"),
+        CheckConstraint(_MEDIA_TYPE_CHECK, name="catalog_presets_media_type_check"),
         CheckConstraint(
             "min_rating IS NULL OR (min_rating >= 0 AND min_rating <= 10)",
-            name="presets_min_rating_check",
+            name="catalog_presets_min_rating_check",
         ),
     )
 
@@ -129,18 +129,18 @@ class Preset(Base):
     )
 
 
-class Slot(Base):
-    """Per-user fixed Stremio catalog slot."""
+class CatalogSlot(Base):
+    """A catalog slot: one of the six fixed catalogs in the addon manifest, per user."""
 
-    __tablename__ = "slots"
+    __tablename__ = "catalog_slots"
     __table_args__ = (
-        CheckConstraint(_SLOT_ID_CHECK, name="slots_slot_id_check"),
-        CheckConstraint(_MEDIA_TYPE_CHECK, name="slots_media_type_check"),
+        CheckConstraint(_SLOT_ID_CHECK, name="catalog_slots_slot_id_check"),
+        CheckConstraint(_MEDIA_TYPE_CHECK, name="catalog_slots_media_type_check"),
         ForeignKeyConstraint(
             ["user_id", "preset_id"],
-            ["presets.user_id", "presets.id"],
+            ["catalog_presets.user_id", "catalog_presets.id"],
             ondelete="SET NULL (preset_id)",
-            name="fk_slots_user_preset",
+            name="fk_catalog_slots_user_preset",
         ),
     )
 
@@ -158,28 +158,28 @@ class Slot(Base):
     )
 
 
-class CatalogCandidate(Base):
-    """Per-user, per-preset ordered candidate media items."""
+class PresetTitle(Base):
+    """Preset titles: the ranked titles stored for one catalog preset."""
 
-    __tablename__ = "catalog_candidates"
+    __tablename__ = "preset_titles"
     __table_args__ = (
         ForeignKeyConstraint(
             ["user_id", "preset_id"],
-            ["presets.user_id", "presets.id"],
+            ["catalog_presets.user_id", "catalog_presets.id"],
             ondelete="CASCADE",
-            name="fk_catalog_candidates_user_preset",
+            name="fk_preset_titles_user_preset",
         ),
         ForeignKeyConstraint(
             ["media_type", "tmdb_id"],
             ["media_items.media_type", "media_items.tmdb_id"],
             ondelete="CASCADE",
-            name="fk_catalog_candidates_media_item",
+            name="fk_preset_titles_media_item",
         ),
         Index(
-            "idx_catalog_candidates_preset_pos",
+            "idx_preset_titles_preset_rank",
             "user_id",
             "preset_id",
-            "position",
+            "rank",
             "media_type",
             "tmdb_id",
         ),
@@ -189,7 +189,7 @@ class CatalogCandidate(Base):
     preset_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     media_type: Mapped[str] = mapped_column(Text, primary_key=True)
     tmdb_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    position: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    rank: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     blurb: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -292,7 +292,7 @@ class ServedTitle(Base):
     __table_args__ = (
         ForeignKeyConstraint(
             ["user_id", "preset_id"],
-            ["presets.user_id", "presets.id"],
+            ["catalog_presets.user_id", "catalog_presets.id"],
             ondelete="CASCADE",
             name="fk_served_titles_preset",
         ),

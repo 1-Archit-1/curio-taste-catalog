@@ -22,11 +22,11 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.catalogs import (
-    CatalogCandidate,
+    CatalogPreset,
+    CatalogSlot,
     MediaItem,
-    Preset,
+    PresetTitle,
     ServedTitle,
-    Slot,
     Veto,
     WatchHistory,
 )
@@ -78,7 +78,7 @@ class SlotRow:
 
 
 @dataclass(frozen=True)
-class CandidateRow:
+class PresetTitleRow:
     media_type: MediaType
     tmdb_id: int
     imdb_id: str | None
@@ -87,7 +87,7 @@ class CandidateRow:
     poster_url: str | None
     description: str | None
     rating: float | None
-    position: int
+    rank: int
     blurb: str | None
     watch_status: str | None
     watch_rating: float | None
@@ -127,8 +127,12 @@ async def list_presets(
     session: AsyncSession,
     *,
     user_id: UUID,
-) -> list[Preset]:
-    stmt = select(Preset).where(Preset.user_id == user_id).order_by(Preset.created_at, Preset.name)
+) -> list[CatalogPreset]:
+    stmt = (
+        select(CatalogPreset)
+        .where(CatalogPreset.user_id == user_id)
+        .order_by(CatalogPreset.created_at, CatalogPreset.name)
+    )
     return list((await session.execute(stmt)).scalars().all())
 
 
@@ -137,8 +141,10 @@ async def get_preset(
     *,
     user_id: UUID,
     preset_id: UUID,
-) -> Preset | None:
-    stmt = select(Preset).where(Preset.user_id == user_id, Preset.id == preset_id)
+) -> CatalogPreset | None:
+    stmt = select(CatalogPreset).where(
+        CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id
+    )
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
@@ -148,11 +154,11 @@ async def get_preset_by_name(
     user_id: UUID,
     name: str,
     media_type: str,
-) -> Preset | None:
-    stmt = select(Preset).where(
-        Preset.user_id == user_id,
-        Preset.name == name,
-        Preset.media_type == media_type,
+) -> CatalogPreset | None:
+    stmt = select(CatalogPreset).where(
+        CatalogPreset.user_id == user_id,
+        CatalogPreset.name == name,
+        CatalogPreset.media_type == media_type,
     )
     return (await session.execute(stmt)).scalar_one_or_none()
 
@@ -165,9 +171,9 @@ async def create_preset(
     media_type: str,
     min_rating: float | None = None,
     criteria: str | None = None,
-) -> Preset:
+) -> CatalogPreset:
     stmt = (
-        insert(Preset)
+        insert(CatalogPreset)
         .values(
             user_id=user_id,
             name=name,
@@ -175,7 +181,7 @@ async def create_preset(
             min_rating=min_rating,
             criteria=criteria,
         )
-        .returning(Preset)
+        .returning(CatalogPreset)
     )
     return (await session.execute(stmt)).scalar_one()
 
@@ -188,7 +194,7 @@ async def update_preset(
     name: str | UnsetType = UNSET,
     min_rating: float | None | UnsetType = UNSET,
     criteria: str | None | UnsetType = UNSET,
-) -> Preset | None:
+) -> CatalogPreset | None:
     values: dict[str, object] = {"updated_at": func.now()}
     if not isinstance(name, UnsetType):
         values["name"] = name
@@ -198,10 +204,10 @@ async def update_preset(
         values["criteria"] = criteria
 
     stmt = (
-        update(Preset)
-        .where(Preset.user_id == user_id, Preset.id == preset_id)
+        update(CatalogPreset)
+        .where(CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id)
         .values(**values)
-        .returning(Preset)
+        .returning(CatalogPreset)
         .execution_options(populate_existing=True)
     )
     return (await session.execute(stmt)).scalar_one_or_none()
@@ -213,7 +219,9 @@ async def delete_preset(
     user_id: UUID,
     preset_id: UUID,
 ) -> bool:
-    stmt = delete(Preset).where(Preset.user_id == user_id, Preset.id == preset_id)
+    stmt = delete(CatalogPreset).where(
+        CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id
+    )
     result = await session.execute(stmt)
     return (result.rowcount or 0) > 0
 
@@ -224,13 +232,14 @@ async def list_slots(
     user_id: UUID,
 ) -> list[SlotRow]:
     stmt = (
-        select(Slot.slot_id, Slot.preset_id, Preset.name.label("preset_name"))
-        .select_from(Slot)
+        select(CatalogSlot.slot_id, CatalogSlot.preset_id, CatalogPreset.name.label("preset_name"))
+        .select_from(CatalogSlot)
         .outerjoin(
-            Preset,
-            (Slot.user_id == Preset.user_id) & (Slot.preset_id == Preset.id),
+            CatalogPreset,
+            (CatalogSlot.user_id == CatalogPreset.user_id)
+            & (CatalogSlot.preset_id == CatalogPreset.id),
         )
-        .where(Slot.user_id == user_id)
+        .where(CatalogSlot.user_id == user_id)
     )
     rows = {row.slot_id: row for row in (await session.execute(stmt)).all()}
     return [
@@ -256,13 +265,14 @@ async def get_slot(
         return None
 
     stmt = (
-        select(Slot.preset_id, Preset.name.label("preset_name"))
-        .select_from(Slot)
+        select(CatalogSlot.preset_id, CatalogPreset.name.label("preset_name"))
+        .select_from(CatalogSlot)
         .outerjoin(
-            Preset,
-            (Slot.user_id == Preset.user_id) & (Slot.preset_id == Preset.id),
+            CatalogPreset,
+            (CatalogSlot.user_id == CatalogPreset.user_id)
+            & (CatalogSlot.preset_id == CatalogPreset.id),
         )
-        .where(Slot.user_id == user_id, Slot.slot_id == slot_id)
+        .where(CatalogSlot.user_id == user_id, CatalogSlot.slot_id == slot_id)
     )
     row = (await session.execute(stmt)).one_or_none()
     return SlotRow(
@@ -282,14 +292,14 @@ async def assign_slot(
     preset_id: UUID | None,
 ) -> SlotRow:
     slot_def = FIXED_SLOTS_BY_ID[slot_id]
-    insert_stmt = postgresql.insert(Slot).values(
+    insert_stmt = postgresql.insert(CatalogSlot).values(
         user_id=user_id,
         slot_id=slot_id,
         media_type=slot_def.media_type,
         preset_id=preset_id,
     )
     stmt = insert_stmt.on_conflict_do_update(
-        index_elements=[Slot.user_id, Slot.slot_id],
+        index_elements=[CatalogSlot.user_id, CatalogSlot.slot_id],
         set_={
             "preset_id": insert_stmt.excluded.preset_id,
             "updated_at": func.now(),
@@ -301,12 +311,12 @@ async def assign_slot(
     return slot_row
 
 
-async def list_preset_candidates(
+async def list_preset_titles(
     session: AsyncSession,
     *,
     user_id: UUID,
     preset_id: UUID,
-) -> list[CandidateRow]:
+) -> list[PresetTitleRow]:
     stmt = (
         select(
             MediaItem.media_type,
@@ -317,31 +327,31 @@ async def list_preset_candidates(
             MediaItem.poster_url,
             MediaItem.description,
             MediaItem.rating,
-            CatalogCandidate.position,
-            CatalogCandidate.blurb,
+            PresetTitle.rank,
+            PresetTitle.blurb,
             WatchHistory.status.label("watch_status"),
             WatchHistory.rating.label("watch_rating"),
             Veto.kind.label("veto_kind"),
         )
-        .select_from(CatalogCandidate)
-        .join(MediaItem, _same_title(CatalogCandidate, MediaItem))
+        .select_from(PresetTitle)
+        .join(MediaItem, _same_title(PresetTitle, MediaItem))
         .outerjoin(
             WatchHistory,
-            (WatchHistory.user_id == user_id) & _same_title(WatchHistory, CatalogCandidate),
+            (WatchHistory.user_id == user_id) & _same_title(WatchHistory, PresetTitle),
         )
         .outerjoin(
             Veto,
-            (Veto.user_id == user_id) & _same_title(Veto, CatalogCandidate),
+            (Veto.user_id == user_id) & _same_title(Veto, PresetTitle),
         )
         .where(
-            CatalogCandidate.user_id == user_id,
-            CatalogCandidate.preset_id == preset_id,
+            PresetTitle.user_id == user_id,
+            PresetTitle.preset_id == preset_id,
         )
-        .order_by(CatalogCandidate.position, CatalogCandidate.tmdb_id)
+        .order_by(PresetTitle.rank, PresetTitle.tmdb_id)
     )
     rows = (await session.execute(stmt)).all()
     return [
-        CandidateRow(
+        PresetTitleRow(
             media_type=cast(MediaType, row.media_type),
             tmdb_id=row.tmdb_id,
             imdb_id=row.imdb_id,
@@ -350,7 +360,7 @@ async def list_preset_candidates(
             poster_url=row.poster_url,
             description=row.description,
             rating=row.rating,
-            position=row.position,
+            rank=row.rank,
             blurb=row.blurb,
             watch_status=row.watch_status,
             watch_rating=row.watch_rating,
@@ -369,16 +379,17 @@ async def query_slot_catalog(
     limit: int = 20,
 ) -> list[CatalogItemRow]:
     preset_stmt = (
-        select(Preset.id, Preset.min_rating)
-        .select_from(Slot)
+        select(CatalogPreset.id, CatalogPreset.min_rating)
+        .select_from(CatalogSlot)
         .join(
-            Preset,
-            (Slot.user_id == Preset.user_id) & (Slot.preset_id == Preset.id),
+            CatalogPreset,
+            (CatalogSlot.user_id == CatalogPreset.user_id)
+            & (CatalogSlot.preset_id == CatalogPreset.id),
         )
         .where(
-            Slot.user_id == user_id,
-            Slot.slot_id == slot_id,
-            Slot.preset_id.is_not(None),
+            CatalogSlot.user_id == user_id,
+            CatalogSlot.slot_id == slot_id,
+            CatalogSlot.preset_id.is_not(None),
         )
     )
     preset_row = (await session.execute(preset_stmt)).one_or_none()
@@ -393,13 +404,13 @@ async def query_slot_catalog(
         .select_from(excluded_titles)
         .where(
             excluded_titles.c.user_id == user_id,
-            _same_title(excluded_titles.c, CatalogCandidate),
+            _same_title(excluded_titles.c, PresetTitle),
         )
     )
 
     stmt = (
         select(
-            CatalogCandidate.preset_id,
+            PresetTitle.preset_id,
             MediaItem.tmdb_id,
             MediaItem.imdb_id,
             MediaItem.media_type,
@@ -407,14 +418,14 @@ async def query_slot_catalog(
             MediaItem.year,
             MediaItem.poster_url,
             MediaItem.description,
-            CatalogCandidate.blurb,
+            PresetTitle.blurb,
             MediaItem.rating,
         )
-        .select_from(CatalogCandidate)
-        .join(MediaItem, _same_title(CatalogCandidate, MediaItem))
+        .select_from(PresetTitle)
+        .join(MediaItem, _same_title(PresetTitle, MediaItem))
         .where(
-            CatalogCandidate.user_id == user_id,
-            CatalogCandidate.preset_id == preset_row.id,
+            PresetTitle.user_id == user_id,
+            PresetTitle.preset_id == preset_row.id,
             # Stremio/Nuvio address items by IMDb ID, so titles without one can't be served.
             MediaItem.imdb_id.is_not(None),
             ~is_excluded,
@@ -426,9 +437,7 @@ async def query_slot_catalog(
             MediaItem.rating >= preset_row.min_rating,
         )
 
-    stmt = (
-        stmt.order_by(CatalogCandidate.position, CatalogCandidate.tmdb_id).offset(skip).limit(limit)
-    )
+    stmt = stmt.order_by(PresetTitle.rank, PresetTitle.tmdb_id).offset(skip).limit(limit)
     rows = (await session.execute(stmt)).all()
     return [
         CatalogItemRow(
@@ -563,21 +572,21 @@ async def insert_slots_ignore_conflicts(
     if not rows:
         return
     stmt = (
-        postgresql.insert(Slot)
+        postgresql.insert(CatalogSlot)
         .values(rows)
         .on_conflict_do_nothing(index_elements=["user_id", "slot_id"])
     )
     await session.execute(stmt)
 
 
-async def insert_candidates_ignore_conflicts(
+async def insert_preset_titles_ignore_conflicts(
     session: AsyncSession,
     rows: list[dict[str, object]],
 ) -> None:
     if not rows:
         return
     stmt = (
-        postgresql.insert(CatalogCandidate)
+        postgresql.insert(PresetTitle)
         .values(rows)
         .on_conflict_do_nothing(index_elements=["user_id", "preset_id", "media_type", "tmdb_id"])
     )
@@ -654,7 +663,7 @@ async def list_top_rated_watched_titles(
     return list((await session.execute(fallback_stmt)).scalars().all())
 
 
-async def replace_preset_candidates(
+async def replace_preset_titles(
     session: AsyncSession,
     *,
     user_id: UUID,
@@ -662,9 +671,9 @@ async def replace_preset_candidates(
     items: Sequence[tuple[str, int]],
 ) -> int:
     await session.execute(
-        delete(CatalogCandidate).where(
-            CatalogCandidate.user_id == user_id,
-            CatalogCandidate.preset_id == preset_id,
+        delete(PresetTitle).where(
+            PresetTitle.user_id == user_id,
+            PresetTitle.preset_id == preset_id,
         )
     )
     if not items:
@@ -675,11 +684,11 @@ async def replace_preset_candidates(
             "preset_id": preset_id,
             "media_type": media_type,
             "tmdb_id": tmdb_id,
-            "position": idx,
+            "rank": idx,
         }
         for idx, (media_type, tmdb_id) in enumerate(items)
     ]
-    await session.execute(insert(CatalogCandidate).values(rows))
+    await session.execute(insert(PresetTitle).values(rows))
     return len(rows)
 
 

@@ -26,8 +26,8 @@ from curio.clients.tmdb import TmdbAuthError, TmdbRateLimitError
 from curio.crypto import KeyEncryptor, Keypair
 from curio.db.engine import to_sqlalchemy_url
 from curio.db.models.catalogs import (
-    CatalogCandidate,
     MediaItem,
+    PresetTitle,
     ServedTitle,
     Veto,
     WatchHistory,
@@ -343,36 +343,36 @@ async def test_starter_pipeline_populates_movie_and_series_presets(
     )
 
     async with audit_session_factory() as s:
-        movie_candidates = (
+        movie_titles = (
             (
                 await s.execute(
-                    select(CatalogCandidate)
-                    .where(CatalogCandidate.preset_id == movie_preset.id)
-                    .order_by(CatalogCandidate.position.asc())
+                    select(PresetTitle)
+                    .where(PresetTitle.preset_id == movie_preset.id)
+                    .order_by(PresetTitle.rank.asc())
                 )
             )
             .scalars()
             .all()
         )
         # 102 vetoed, 104 below min_rating 7.0; 103 has more votes than 101 at same 8.0 rating
-        assert [c.tmdb_id for c in movie_candidates] == [103, 101]
+        assert [c.tmdb_id for c in movie_titles] == [103, 101]
         # The vetoed title is dropped before hydration, so no TMDB detail call is made for it.
         assert vetoed_detail.call_count == 0
         vetoed = await s.get(MediaItem, ("movie", 102))
         assert vetoed is not None and vetoed.hydrated_at is None
 
-        series_candidates = (
+        series_titles = (
             (
                 await s.execute(
-                    select(CatalogCandidate)
-                    .where(CatalogCandidate.preset_id == series_preset.id)
-                    .order_by(CatalogCandidate.position.asc())
+                    select(PresetTitle)
+                    .where(PresetTitle.preset_id == series_preset.id)
+                    .order_by(PresetTitle.rank.asc())
                 )
             )
             .scalars()
             .all()
         )
-        assert [c.tmdb_id for c in series_candidates] == [201]
+        assert [c.tmdb_id for c in series_titles] == [201]
 
         for j_id in (movie_job.id, series_job.id):
             run = await jobs_repo.get_run_for_job(s, user_id=user_id, job_id=j_id)
@@ -674,7 +674,7 @@ async def catalogs_repo_replace_one(
 ) -> None:
     from curio.repositories import catalogs as catalogs_repo
 
-    await catalogs_repo.replace_preset_candidates(
+    await catalogs_repo.replace_preset_titles(
         session,
         user_id=user_id,
         preset_id=preset_id,
@@ -1286,14 +1286,14 @@ async def test_fenced_pause_after_reclaim_leaves_the_new_owner_running(
     assert metadata[KeyType.TMDB].paused_reason is None
 
 
-async def test_fenced_worker_cannot_commit_starter_candidates(
+async def test_fenced_worker_cannot_commit_starter_titles(
     audit_session_factory: async_sessionmaker[AsyncSession],
     make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
     migrated_database_url: str,
     keypair: Keypair,
     respx_mock: object,
 ) -> None:
-    """Real starter handler: worker A loses lease before saving and cannot commit candidates."""
+    """Real starter handler: worker A loses lease before saving and cannot commit preset titles."""
     import respx
 
     assert isinstance(respx_mock, respx.MockRouter)
@@ -1378,11 +1378,11 @@ async def test_fenced_worker_cannot_commit_starter_candidates(
         assert await task_a
 
     async with audit_session_factory() as s:
-        candidates = list(
-            await s.scalars(select(CatalogCandidate).where(CatalogCandidate.preset_id == preset_id))
+        titles = list(
+            await s.scalars(select(PresetTitle).where(PresetTitle.preset_id == preset_id))
         )
         final = await jobs_repo.get_job(s, user_id=user_id, job_id=job.id)
-    assert [c.tmdb_id for c in candidates] == [812]
+    assert [c.tmdb_id for c in titles] == [812]
     assert final is not None and (final.status, final.claimed_by) == ("succeeded", "B")
 
 
