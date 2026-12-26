@@ -17,6 +17,8 @@ Nuvio / browser ──HTTP──▶ api (N uvicorn workers) ──┐
 
 Catalog requests from Nuvio are served from stored rows only. LLM calls happen in workers, never on the request path.
 
+Title embeddings come from a local model (`embeddinggemma-300m` on ONNX Runtime) run in the worker, not from an API, so they need no user key ([ADR 0011](adr/0011-local-embedding-model.md)). Until #41 lands, the code still has #4's Gemini embedder. Every vector in `media_items.embedding` comes from that one model and text; changing either means re-embedding the cache.
+
 ## Layers and import rules
 
 ```

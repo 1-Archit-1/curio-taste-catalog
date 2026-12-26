@@ -1,0 +1,166 @@
+{
+  "generated_at": "2026-12-26 20:10 UTC",
+  "cpu_model": "AMD Ryzen 9 6900HS with Radeon Graphics",
+  "cpu_count": 16,
+  "n_texts": 256,
+  "text_source": "inputs/pool.json (first 256 titles with a description)",
+  "local": [
+    {
+      "model": "granite-r2",
+      "precision": "fp32",
+      "size_mb": 606.9,
+      "files": [
+        "model.onnx",
+        "model.onnx_data",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "load_seconds": 0.48,
+      "peak_rss_delta_mb": 1301,
+      "ms_per_title": {
+        "default": 46.69,
+        "1": 167.35,
+        "4": 48.92
+      }
+    },
+    {
+      "model": "granite-r2",
+      "precision": "int8",
+      "size_mb": 160.9,
+      "files": [
+        "model_quantized.onnx",
+        "model_quantized.onnx_data",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "load_seconds": 0.28,
+      "peak_rss_delta_mb": 882,
+      "ms_per_title": {
+        "default": 22.37,
+        "1": 91.84,
+        "4": 29.71
+      },
+      "fidelity_vs_fp32": {
+        "mean_cosine": 0.96412,
+        "min_cosine": 0.94573
+      }
+    },
+    {
+      "model": "granite-small-r2",
+      "precision": "fp32",
+      "size_mb": 197.2,
+      "files": [
+        "model.onnx",
+        "model.onnx_data",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "load_seconds": 0.22,
+      "peak_rss_delta_mb": 724,
+      "ms_per_title": {
+        "default": 12.99,
+        "1": 43.5,
+        "4": 13.63
+      }
+    },
+    {
+      "model": "granite-small-r2",
+      "precision": "int8",
+      "size_mb": 54.6,
+      "files": [
+        "model_quantized.onnx",
+        "model_quantized.onnx_data",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "load_seconds": 0.17,
+      "peak_rss_delta_mb": 599,
+      "ms_per_title": {
+        "default": 8.79,
+        "1": 26.4,
+        "4": 9.15
+      },
+      "fidelity_vs_fp32": {
+        "mean_cosine": 0.98601,
+        "min_cosine": 0.97923
+      }
+    },
+    {
+      "model": "embeddinggemma-300m",
+      "precision": "fp32",
+      "size_mb": 1256.5,
+      "files": [
+        "model.onnx",
+        "model.onnx_data",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "load_seconds": 1.3,
+      "peak_rss_delta_mb": 1310,
+      "ms_per_title": {
+        "default": 42.94,
+        "1": 149.5,
+        "4": 44.5
+      }
+    },
+    {
+      "model": "embeddinggemma-300m",
+      "precision": "int8",
+      "size_mb": 330.9,
+      "files": [
+        "model_quantized.onnx",
+        "model_quantized.onnx_data",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json"
+      ],
+      "load_seconds": 1.02,
+      "peak_rss_delta_mb": 2857,
+      "ms_per_title": {
+        "default": 48.96,
+        "1": 174.77,
+        "4": 52.36
+      },
+      "fidelity_vs_fp32": {
+        "mean_cosine": 0.99357,
+        "min_cosine": 0.98922
+      }
+    }
+  ],
+  "gemini": {
+    "skipped": "Gemini returned HTTP 429"
+  },
+  "runtime_install_size": {
+    "direct_mb": {
+      "onnxruntime": 75.7,
+      "tokenizers": 5.4,
+      "numpy": 52.8
+    },
+    "transitive_mb": {
+      "flatbuffers": 0.1,
+      "packaging": 0.5,
+      "protobuf": 1.4,
+      "huggingface-hub": 3.4,
+      "click": 0.5,
+      "filelock": 1.2,
+      "fsspec": 0.8,
+      "hf-xet": 12.0,
+      "httpx2": 0.4,
+      "anyio": 0.6,
+      "idna": 0.3,
+      "typing-extensions": 0.2,
+      "httpcore2": 0.3,
+      "h11": 0.1,
+      "truststore": 0.1,
+      "pyyaml": 2.9,
+      "tqdm": 0.2
+    },
+    "direct_total_mb": 133.9,
+    "closure_total_mb": 158.8
+  }
+}

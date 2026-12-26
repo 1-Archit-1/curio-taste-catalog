@@ -59,7 +59,7 @@ Scoring runs after the pool is built, and is the same for every source and both 
 - **Taste similarity** against the user's top-rated titles, penalized by anti-taste.
 - **Rating confidence**: rating together with vote count.
 
-The prompt type selects a weight set. The embedding model, the embedded text and the weights are not fixed here: #20 decides the model and text, and #11 tunes the weights.
+The prompt type selects a weight set. The embedding model, the embedded text and the weights are not fixed here: #20 decides the model and text ([ADR 0011](0011-local-embedding-model.md)), and #11 tunes the weights.
 
 ### 6. Pipelines
 
@@ -76,6 +76,8 @@ If a run adds fewer than a configured number of new titles, the preset is marked
 - **Pauses are scoped by key.** A 401 or auth failure on a key (or a missing key) pauses only the work that uses that key, while transient TMDB 429 rate limits retry with backoff without pausing a valid key. Running out of the monthly token budget pauses only work that spends LLM tokens. Compile jobs and agent runs need the LLM key. Baseline refills need the TMDB key and, if embeddings use an API, that provider's key. This narrows ADR 0002 §5, which pauses all of a user's background runs.
 
 With a local embedding model, a baseline refill uses only TMDB and keeps running while the LLM key is paused. With an API embedding model, refills pause when that key fails. #20 decides which applies.
+
+[ADR 0011](0011-local-embedding-model.md) chose a local model: embeddings need no key, the gate is TMDB plus the LLM key, and baseline refills need only TMDB.
 
 ## Alternatives considered
 
