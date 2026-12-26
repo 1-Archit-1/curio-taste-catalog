@@ -28,6 +28,13 @@ dev = [
     "testcontainers[postgres]>=4.9",
     "ruff>=0.8",
 ]
+eval = [
+    "huggingface-hub>=2.8.0",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "psutil>=7.2.2",
+    "tokenizers>=1.0.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.13"]

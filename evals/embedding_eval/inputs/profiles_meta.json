@@ -1,0 +1,8 @@
+{
+ "model": "gemini-3.5-flash-lite",
+ "temperature": 0.3,
+ "batch_size": 20,
+ "system_prompt": "You write short taste profiles of films and TV series for a recommendation engine. For each title write 40–60 words describing its themes, tone, mood, setting (era and kind of place, in general terms), and pacing. Write what it feels like to watch, not what happens. Do not name the title, characters, actors, director, or specific plot events. Plain prose, no lists.",
+ "user_template": "Write a profile for each title below. Return a JSON array with one object per title, each with `key` (copied exactly from the input) and `profile`.\n\n{titles}",
+ "generated_at": "2026-12-26T19:31:00+00:00"
+}

@@ -1,0 +1,32 @@
+{
+ "model": "gemini-3.5-flash-lite",
+ "temperature": 0.0,
+ "batch_size": 25,
+ "system_prompt": "You grade how well films and TV series match a viewer's search prompt for a recommendation engine. Grade each title: 0 = not a match, 1 = partial match, 2 = clear match. Hard filters such as year range, runtime, language and excluded genres are applied separately by SQL; grade only how well the title matches the prompt's topic, mood, tone and style. Judge from the facts given, and use your own knowledge of the title where the facts are thin.",
+ "user_template": "Prompt: {prompt}\n\nGrade each title below for this prompt. Return a JSON array with one object per title, each with `key` (copied exactly from the input) and `grade` (0, 1 or 2).\n\n{titles}",
+ "filter_note": "Hard filters were already applied by SQL, and every title below satisfies them: {filters}. The prompt below is only the soft part of the request. Do not grade on year, runtime, language or genre exclusions.\n\n",
+ "prompts": {
+  "bodies": "movies like Bodies Bodies Bodies",
+  "christmas": "shows which are christmas themed",
+  "cozy": "cozy feel-good comedies",
+  "heist": "heist movies with a clever twist",
+  "hidden": "hidden gems",
+  "korean90s": "Korean thrillers",
+  "mindbend": "slow-burn mind-bending sci-fi series",
+  "political": "dark political dramas",
+  "road": "melancholic road thrillers",
+  "villeneuve": "Villeneuve-style sci-fi",
+  "workplace": "workplace comedies"
+ },
+ "filters": {
+  "korean90s": {
+   "original_language": "ko"
+  },
+  "hidden": {
+   "exclude_genres": [
+    "Horror"
+   ]
+  }
+ },
+ "generated_at": "2026-12-26T20:49:59+00:00"
+}

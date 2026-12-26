@@ -15,3 +15,6 @@ exports/
 *Token.txt
 frontend/node_modules/
 frontend/dist/
+
+# Embedding eval (#20): downloaded models and vectors
+evals/embedding_eval/cache/

@@ -1,0 +1,37 @@
+{
+ "embeddinggemma-300m": {
+  "a_soup": 62.36,
+  "b_soup_overview": 115.25,
+  "c_profile": 81.46,
+  "c_profile_alt": 2.01,
+  "d_profile_genres": 92.04,
+  "d_profile_genres_alt": 2.3,
+  "e_soup_overview": 95.14,
+  "f_profile_soup": 120.57,
+  "f_profile_soup_alt": 5.22,
+  "query": 0.12
+ },
+ "gemini-embedding-001": {
+  "query": 0.37
+ },
+ "granite-r2": {
+  "a_soup": 43.56,
+  "b_soup_overview": 109.28,
+  "c_profile": 62.07,
+  "c_profile_alt": 2.23,
+  "d_profile_genres": 60.09,
+  "d_profile_genres_alt": 2.58,
+  "e_soup_overview": 112.35,
+  "query": 0.09
+ },
+ "granite-small-r2": {
+  "a_soup": 18.94,
+  "b_soup_overview": 42.55,
+  "c_profile": 14.44,
+  "c_profile_alt": 0.63,
+  "d_profile_genres": 16.76,
+  "d_profile_genres_alt": 0.73,
+  "e_soup_overview": 30.14,
+  "query": 0.02
+ }
+}

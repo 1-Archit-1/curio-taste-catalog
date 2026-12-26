@@ -1,0 +1,1897 @@
+{
+ "combos": [
+  "granite-r2 / a",
+  "granite-r2 / b",
+  "granite-r2 / c",
+  "granite-r2 / d",
+  "granite-r2 / e",
+  "granite-small-r2 / a",
+  "granite-small-r2 / b",
+  "granite-small-r2 / c",
+  "granite-small-r2 / d",
+  "granite-small-r2 / e",
+  "embeddinggemma-300m / a",
+  "embeddinggemma-300m / b",
+  "embeddinggemma-300m / c",
+  "embeddinggemma-300m / d",
+  "embeddinggemma-300m / e",
+  "embeddinggemma-300m / f"
+ ],
+ "embed_times": {
+  "embeddinggemma-300m": {
+   "a_soup": 62.36,
+   "b_soup_overview": 115.25,
+   "c_profile": 81.46,
+   "c_profile_alt": 2.01,
+   "d_profile_genres": 92.04,
+   "d_profile_genres_alt": 2.3,
+   "e_soup_overview": 95.14,
+   "f_profile_soup": 120.57,
+   "f_profile_soup_alt": 5.22,
+   "query": 0.12
+  },
+  "gemini-embedding-001": {
+   "query": 0.37
+  },
+  "granite-r2": {
+   "a_soup": 43.56,
+   "b_soup_overview": 109.28,
+   "c_profile": 62.07,
+   "c_profile_alt": 2.23,
+   "d_profile_genres": 60.09,
+   "d_profile_genres_alt": 2.58,
+   "e_soup_overview": 112.35,
+   "query": 0.09
+  },
+  "granite-small-r2": {
+   "a_soup": 18.94,
+   "b_soup_overview": 42.55,
+   "c_profile": 14.44,
+   "c_profile_alt": 0.63,
+   "d_profile_genres": 16.76,
+   "d_profile_genres_alt": 0.73,
+   "e_soup_overview": 30.14,
+   "query": 0.02
+  }
+ },
+ "judge": {
+  "graded_titles": 549,
+  "model": "gemini-3.5-flash-lite"
+ },
+ "mixed_space": {
+  "embeddinggemma-300m": {
+   "a_soup->d_profile_genres": {
+    "hit@5": 0.5753424657534246,
+    "overlap@5": 0.3835616438356164
+   },
+   "b_soup_overview->c_profile": {
+    "hit@5": 0.5424657534246575,
+    "overlap@5": 0.3506849315068493
+   },
+   "b_soup_overview->d_profile_genres": {
+    "hit@5": 0.5643835616438356,
+    "overlap@5": 0.3945205479452055
+   }
+  },
+  "granite-r2": {
+   "a_soup->d_profile_genres": {
+    "hit@5": 0.5232876712328768,
+    "overlap@5": 0.3726027397260274
+   },
+   "b_soup_overview->c_profile": {
+    "hit@5": 0.47123287671232883,
+    "overlap@5": 0.3095890410958904
+   },
+   "b_soup_overview->d_profile_genres": {
+    "hit@5": 0.4602739726027397,
+    "overlap@5": 0.32602739726027397
+   }
+  },
+  "granite-small-r2": {
+   "a_soup->d_profile_genres": {
+    "hit@5": 0.5643835616438354,
+    "overlap@5": 0.336986301369863
+   },
+   "b_soup_overview->c_profile": {
+    "hit@5": 0.4027397260273973,
+    "overlap@5": 0.26575342465753427
+   },
+   "b_soup_overview->d_profile_genres": {
+    "hit@5": 0.4821917808219178,
+    "overlap@5": 0.3178082191780822
+   }
+  }
+ },
+ "pool": {
+  "anchors": 73,
+  "prompts_judged": 11,
+  "titles": 1717
+ },
+ "profile_writer_swap": {
+  "embeddinggemma-300m": {
+   "c_profile": {
+    "hit@5": 0.38630136986301367,
+    "mean_cosine": 0.8274165391921997,
+    "overlap@5": 0.4547945205479452
+   },
+   "d_profile_genres": {
+    "hit@5": 0.4712328767123288,
+    "mean_cosine": 0.8582231998443604,
+    "overlap@5": 0.5150684931506849
+   },
+   "f_profile_soup": {
+    "hit@5": 0.6383561643835617,
+    "mean_cosine": 0.9454495906829834,
+    "overlap@5": 0.7287671232876711
+   }
+  },
+  "granite-r2": {
+   "c_profile": {
+    "hit@5": 0.4,
+    "mean_cosine": 0.9097763299942017,
+    "overlap@5": 0.38082191780821917
+   },
+   "d_profile_genres": {
+    "hit@5": 0.4383561643835616,
+    "mean_cosine": 0.9176175594329834,
+    "overlap@5": 0.4082191780821918
+   }
+  },
+  "granite-small-r2": {
+   "c_profile": {
+    "hit@5": 0.36164383561643837,
+    "mean_cosine": 0.9082869291305542,
+    "overlap@5": 0.35616438356164387
+   },
+   "d_profile_genres": {
+    "hit@5": 0.46849315068493147,
+    "mean_cosine": 0.92630535364151,
+    "overlap@5": 0.4273972602739726
+   }
+  }
+ },
+ "profile_writer_swap_models": {
+  "alt": "gemini-3.1-flash-lite",
+  "main": "gemini-3.5-flash-lite"
+ },
+ "prompt_to_title": {
+  "embeddinggemma-300m": {
+   "a_soup": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.5757403796440774,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.3
+     },
+     "mixed": {
+      "ndcg@10": 0.9218014878227219,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     },
+     "mood": {
+      "ndcg@10": 0.7326024851903827,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.575
+     },
+     "taste_led": {
+      "ndcg@10": 0.3979396291160278,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.8947335492022165,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7666666666666666
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.7665357793430663,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.5757403796440774,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.3
+     },
+     "christmas": {
+      "ndcg@10": 0.9194787060880301,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.8
+     },
+     "cozy": {
+      "ndcg@10": 0.7666788391271667,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "heist": {
+      "ndcg@10": 0.7647219415186192,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.5
+     },
+     "hidden": {
+      "ndcg@10": 0.3979396291160278,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "mindbend": {
+      "ndcg@10": 0.37192230853710123,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.2
+     },
+     "political": {
+      "ndcg@10": 0.8815473456401717,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7
+     },
+     "road": {
+      "ndcg@10": 0.9102614474570914,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.8
+     },
+     "villeneuve": {
+      "ndcg@10": 0.8436029756454436,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.6
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.890909090909091,
+    "strict_precision@10": 0.6000000000000001
+   },
+   "b_soup_overview": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.7086562951033346,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "mixed": {
+      "ndcg@10": 0.8019326026803093,
+      "precision@10": 0.85,
+      "strict_precision@10": 0.75
+     },
+     "mood": {
+      "ndcg@10": 0.7687685260222443,
+      "precision@10": 0.875,
+      "strict_precision@10": 0.55
+     },
+     "taste_led": {
+      "ndcg@10": 0.37611135719470784,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.9157732759271334,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7999999999999999
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.7737297081390033,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.7086562951033346,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.8938868170135427,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     },
+     "heist": {
+      "ndcg@10": 0.7473198277814005,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.4
+     },
+     "hidden": {
+      "ndcg@10": 0.37611135719470784,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 0.9633180389503199,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.7452755544848724,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.3
+     },
+     "political": {
+      "ndcg@10": 0.5654157079285012,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "road": {
+      "ndcg@10": 0.8704960246620606,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     },
+     "villeneuve": {
+      "ndcg@10": 0.6405471664102986,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.6
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.8636363636363636,
+    "strict_precision@10": 0.5909090909090909
+   },
+   "c_profile": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.3907300552664266,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.7402634866151123,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.6
+     },
+     "mood": {
+      "ndcg@10": 0.7594277116984535,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.65
+     },
+     "taste_led": {
+      "ndcg@10": 0.3675044268090483,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.9243325651379629,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7999999999999999
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.7317699997739456,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.3907300552664266,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 0.9668728882728055,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "cozy": {
+      "ndcg@10": 0.968189605900524,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "heist": {
+      "ndcg@10": 0.8061248071410833,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.5
+     },
+     "hidden": {
+      "ndcg@10": 0.3675044268090483,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "mindbend": {
+      "ndcg@10": 0.5308695516978567,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.4
+     },
+     "political": {
+      "ndcg@10": 0.905211635630449,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.9
+     },
+     "road": {
+      "ndcg@10": 0.6334400535649841,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.4
+     },
+     "villeneuve": {
+      "ndcg@10": 0.48052697323022453,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.2
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.8363636363636364,
+    "strict_precision@10": 0.5727272727272728
+   },
+   "d_profile_genres": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.3809732888032534,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.7058156162600336,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.6
+     },
+     "mood": {
+      "ndcg@10": 0.7651552181240182,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.6499999999999999
+     },
+     "taste_led": {
+      "ndcg@10": 0.33857808163018616,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.9361382640393545,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.8333333333333334
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.7272925697788767,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.3809732888032534,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 0.9633180389503199,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "cozy": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "heist": {
+      "ndcg@10": 0.8450967531677437,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "hidden": {
+      "ndcg@10": 0.33857808163018616,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "mindbend": {
+      "ndcg@10": 0.535260351998837,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.4
+     },
+     "political": {
+      "ndcg@10": 0.8868861200529359,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     },
+     "road": {
+      "ndcg@10": 0.6384744004442994,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.4
+     },
+     "villeneuve": {
+      "ndcg@10": 0.4116312325200673,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.2
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.8272727272727273,
+    "strict_precision@10": 0.5818181818181819
+   },
+   "e_soup_overview": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.6845886144857741,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "mixed": {
+      "ndcg@10": 0.8542528828890578,
+      "precision@10": 0.85,
+      "strict_precision@10": 0.75
+     },
+     "mood": {
+      "ndcg@10": 0.7532496252286603,
+      "precision@10": 0.875,
+      "strict_precision@10": 0.5
+     },
+     "taste_led": {
+      "ndcg@10": 0.24734389709940693,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.9111070536242777,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7999999999999999
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.7624325399227974,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.6845886144857741,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "christmas": {
+      "ndcg@10": 0.9118499466982855,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.8
+     },
+     "cozy": {
+      "ndcg@10": 0.8509863509388742,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "heist": {
+      "ndcg@10": 0.8214712141745476,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "hidden": {
+      "ndcg@10": 0.24734389709940693,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 0.9652843890316114,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.485052218329608,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "political": {
+      "ndcg@10": 0.7542471014353588,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.5
+     },
+     "road": {
+      "ndcg@10": 0.9227128302108009,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.8
+     },
+     "villeneuve": {
+      "ndcg@10": 0.7432213767465041,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.6
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.8545454545454546,
+    "strict_precision@10": 0.5636363636363636
+   },
+   "f_profile_soup": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.4827427759231892,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.2
+     },
+     "mixed": {
+      "ndcg@10": 0.8774642905896939,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.8
+     },
+     "mood": {
+      "ndcg@10": 0.7080096718049315,
+      "precision@10": 0.875,
+      "strict_precision@10": 0.525
+     },
+     "taste_led": {
+      "ndcg@10": 0.4235120273594645,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.9400548963786624,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.8333333333333334
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.7557624328016139,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.4827427759231892,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.2
+     },
+     "christmas": {
+      "ndcg@10": 0.9668728882728055,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "cozy": {
+      "ndcg@10": 0.9574284411791895,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "heist": {
+      "ndcg@10": 0.8532918008631815,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "hidden": {
+      "ndcg@10": 0.4235120273594645,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "mindbend": {
+      "ndcg@10": 0.3357889623912958,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "political": {
+      "ndcg@10": 0.8269829611055809,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.6
+     },
+     "road": {
+      "ndcg@10": 0.7118383225436594,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.7549285811793877,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.6
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.8636363636363636,
+    "strict_precision@10": 0.5818181818181817
+   }
+  },
+  "granite-r2": {
+   "a_soup": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.28644036768564757,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "mixed": {
+      "ndcg@10": 0.9032382307224143,
+      "precision@10": 0.85,
+      "strict_precision@10": 0.8
+     },
+     "mood": {
+      "ndcg@10": 0.5961726484101334,
+      "precision@10": 0.6749999999999999,
+      "strict_precision@10": 0.4
+     },
+     "taste_led": {
+      "ndcg@10": 0.0785521339992399,
+      "precision@10": 0.2,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.8793835885162035,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7999999999999999
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.6540282111198964,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.28644036768564757,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.7541058915306824,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.6
+     },
+     "heist": {
+      "ndcg@10": 0.6931737071231303,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.5
+     },
+     "hidden": {
+      "ndcg@10": 0.0785521339992399,
+      "precision@10": 0.2,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "mindbend": {
+      "ndcg@10": 0.29960463230812157,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "political": {
+      "ndcg@10": 0.7707595637191218,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.5
+     },
+     "road": {
+      "ndcg@10": 0.5602205060826079,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.4
+     },
+     "villeneuve": {
+      "ndcg@10": 0.8064764614448285,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.6
+     },
+     "workplace": {
+      "ndcg@10": 0.94497705842548,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.7272727272727273,
+    "strict_precision@10": 0.5181818181818182
+   },
+   "b_soup_overview": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.414683453645845,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "mixed": {
+      "ndcg@10": 0.6980685541772301,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.55
+     },
+     "mood": {
+      "ndcg@10": 0.44759224323583446,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.3
+     },
+     "taste_led": {
+      "ndcg@10": 0.19593161252143093,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.7824771672054629,
+      "precision@10": 0.9333333333333332,
+      "strict_precision@10": 0.6
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.5585956953710421,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.414683453645845,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.5627800803317353,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.4
+     },
+     "heist": {
+      "ndcg@10": 0.46818960590052405,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.0
+     },
+     "hidden": {
+      "ndcg@10": 0.19593161252143093,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 0.8316359900157386,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.7
+     },
+     "mindbend": {
+      "ndcg@10": 0.15540385629974685,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.0
+     },
+     "political": {
+      "ndcg@10": 0.4340652313267252,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "road": {
+      "ndcg@10": 0.6381198049851305,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.5645011183387216,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.4
+     },
+     "workplace": {
+      "ndcg@10": 0.8792418957158644,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     }
+    },
+    "precision@10": 0.6545454545454545,
+    "strict_precision@10": 0.3909090909090909
+   },
+   "c_profile": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.28027249588655767,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.6162837208313681,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.5
+     },
+     "mood": {
+      "ndcg@10": 0.6063038196778433,
+      "precision@10": 0.7749999999999999,
+      "strict_precision@10": 0.37500000000000006
+     },
+     "taste_led": {
+      "ndcg@10": 0.41951042889387613,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.8944197142903266,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7999999999999999
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.640074980729593,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.28027249588655767,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 0.9668728882728055,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "cozy": {
+      "ndcg@10": 0.7555853890875122,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "heist": {
+      "ndcg@10": 0.7163862545981745,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.5
+     },
+     "hidden": {
+      "ndcg@10": 0.41951042889387613,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 0.9652843890316114,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.38665923389883905,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "political": {
+      "ndcg@10": 0.5635803751627282,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "road": {
+      "ndcg@10": 0.7193902805622938,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.26728305263112484,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.7636363636363636,
+    "strict_precision@10": 0.4545454545454545
+   },
+   "d_profile_genres": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.2752427872411933,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.6424207590249769,
+      "precision@10": 0.75,
+      "strict_precision@10": 0.5
+     },
+     "mood": {
+      "ndcg@10": 0.6483274553038514,
+      "precision@10": 0.825,
+      "strict_precision@10": 0.375
+     },
+     "taste_led": {
+      "ndcg@10": 0.340417335721032,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.9005004381002045,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7999999999999999
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.6541193433207453,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.2752427872411933,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 0.968189605900524,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "cozy": {
+      "ndcg@10": 0.8045363078998891,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.6
+     },
+     "heist": {
+      "ndcg@10": 0.7333117084000894,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.5
+     },
+     "hidden": {
+      "ndcg@10": 0.340417335721032,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 0.9668728882728055,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.39117437007737216,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.0
+     },
+     "political": {
+      "ndcg@10": 0.6818530686207986,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.4
+     },
+     "road": {
+      "ndcg@10": 0.7157460746173455,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.31796862977714824,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "workplace": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     }
+    },
+    "precision@10": 0.7818181818181817,
+    "strict_precision@10": 0.45454545454545453
+   },
+   "e_soup_overview": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.41265184990381404,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "mixed": {
+      "ndcg@10": 0.7703201758123435,
+      "precision@10": 0.8500000000000001,
+      "strict_precision@10": 0.7
+     },
+     "mood": {
+      "ndcg@10": 0.6571993486974503,
+      "precision@10": 0.775,
+      "strict_precision@10": 0.375
+     },
+     "taste_led": {
+      "ndcg@10": 0.12621585579067413,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.8695434521420383,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7333333333333334
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.6651759825940992,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.41265184990381404,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.1
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.7534460664879519,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.5
+     },
+     "heist": {
+      "ndcg@10": 0.6560245386108903,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.3
+     },
+     "hidden": {
+      "ndcg@10": 0.12621585579067413,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 0.8137433739416701,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     },
+     "mindbend": {
+      "ndcg@10": 0.49304964851093064,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "political": {
+      "ndcg@10": 0.7074003645444877,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.4
+     },
+     "road": {
+      "ndcg@10": 0.6749013152464312,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.7268969776830168,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.6
+     },
+     "workplace": {
+      "ndcg@10": 0.9526058178152246,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.7636363636363637,
+    "strict_precision@10": 0.4727272727272727
+   }
+  },
+  "granite-small-r2": {
+   "a_soup": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.09513045393639917,
+      "precision@10": 0.2,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.876588823908788,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.7
+     },
+     "mood": {
+      "ndcg@10": 0.5534360402673967,
+      "precision@10": 0.7250000000000001,
+      "strict_precision@10": 0.35
+     },
+     "taste_led": {
+      "ndcg@10": 0.2699411888814782,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.8161164942523177,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.7000000000000001
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.6163948122238175,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.09513045393639917,
+      "precision@10": 0.2,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.7316437733776638,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.5
+     },
+     "heist": {
+      "ndcg@10": 0.48306509372534134,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.2
+     },
+     "hidden": {
+      "ndcg@10": 0.2699411888814782,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 0.9526058178152246,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.3138252659616367,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.0
+     },
+     "political": {
+      "ndcg@10": 0.455212347877345,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.4
+     },
+     "road": {
+      "ndcg@10": 0.7130627738529409,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.8005718300023514,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "workplace": {
+      "ndcg@10": 0.9652843890316114,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.7272727272727273,
+    "strict_precision@10": 0.4454545454545455
+   },
+   "b_soup_overview": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.4641125320367374,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.2
+     },
+     "mixed": {
+      "ndcg@10": 0.6298035896524008,
+      "precision@10": 0.6499999999999999,
+      "strict_precision@10": 0.4
+     },
+     "mood": {
+      "ndcg@10": 0.47629300181239287,
+      "precision@10": 0.625,
+      "strict_precision@10": 0.325
+     },
+     "taste_led": {
+      "ndcg@10": 0.17215558718794272,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.8195592801924558,
+      "precision@10": 0.9333333333333332,
+      "strict_precision@10": 0.7000000000000001
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.5690659223960383,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.4641125320367374,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.2
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.4371109179839002,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.3
+     },
+     "heist": {
+      "ndcg@10": 0.49339345154575637,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.2
+     },
+     "hidden": {
+      "ndcg@10": 0.17215558718794272,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 0.6866473074356327,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.6
+     },
+     "mindbend": {
+      "ndcg@10": 0.4136963106947395,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.2
+     },
+     "political": {
+      "ndcg@10": 0.35229453801657706,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.3
+     },
+     "road": {
+      "ndcg@10": 0.7020702405543544,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.572959871869169,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.2
+     },
+     "workplace": {
+      "ndcg@10": 0.9652843890316114,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.6545454545454544,
+    "strict_precision@10": 0.4
+   },
+   "c_profile": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.2562178510336593,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.5988143060711824,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.45
+     },
+     "mood": {
+      "ndcg@10": 0.6213659756721474,
+      "precision@10": 0.7749999999999999,
+      "strict_precision@10": 0.4
+     },
+     "taste_led": {
+      "ndcg@10": 0.30147832007362313,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.8570854540377973,
+      "precision@10": 0.8666666666666667,
+      "strict_precision@10": 0.7333333333333334
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.619276822550148,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.2562178510336593,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 0.9305687780632227,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.9
+     },
+     "cozy": {
+      "ndcg@10": 0.7584837914317291,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.7
+     },
+     "heist": {
+      "ndcg@10": 0.7140515061495296,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.4
+     },
+     "hidden": {
+      "ndcg@10": 0.30147832007362313,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 0.9668728882728055,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.416641369866975,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.0
+     },
+     "political": {
+      "ndcg@10": 0.7205013797517701,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "road": {
+      "ndcg@10": 0.5898373616381152,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.4
+     },
+     "villeneuve": {
+      "ndcg@10": 0.2307557238695593,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "workplace": {
+      "ndcg@10": 0.9266360779006398,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.7181818181818183,
+    "strict_precision@10": 0.43636363636363645
+   },
+   "d_profile_genres": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.3140963439495849,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "mixed": {
+      "ndcg@10": 0.6110302171449735,
+      "precision@10": 0.65,
+      "strict_precision@10": 0.5
+     },
+     "mood": {
+      "ndcg@10": 0.6469715898265699,
+      "precision@10": 0.8500000000000001,
+      "strict_precision@10": 0.425
+     },
+     "taste_led": {
+      "ndcg@10": 0.3525526584474531,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "topic": {
+      "ndcg@10": 0.8375023802882149,
+      "precision@10": 0.8333333333333334,
+      "strict_precision@10": 0.7000000000000001
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.63537299425981,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.3140963439495849,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.0
+     },
+     "christmas": {
+      "ndcg@10": 0.8996972507513682,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.8
+     },
+     "cozy": {
+      "ndcg@10": 0.6455395059384721,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "heist": {
+      "ndcg@10": 0.6822411120500537,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.4
+     },
+     "hidden": {
+      "ndcg@10": 0.3525526584474531,
+      "precision@10": 0.5,
+      "strict_precision@10": 0.1
+     },
+     "korean90s": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "mindbend": {
+      "ndcg@10": 0.44996616028480874,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.0
+     },
+     "political": {
+      "ndcg@10": 0.8437354423892267,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.7
+     },
+     "road": {
+      "ndcg@10": 0.6486452506937721,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.222060434289947,
+      "precision@10": 0.3,
+      "strict_precision@10": 0.0
+     },
+     "workplace": {
+      "ndcg@10": 0.9305687780632227,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.7363636363636364,
+    "strict_precision@10": 0.4454545454545455
+   },
+   "e_soup_overview": {
+    "by_type": {
+     "like_title": {
+      "ndcg@10": 0.42843335962488815,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "mixed": {
+      "ndcg@10": 0.8407045871554624,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.7
+     },
+     "mood": {
+      "ndcg@10": 0.6019178593035209,
+      "precision@10": 0.7250000000000001,
+      "strict_precision@10": 0.375
+     },
+     "taste_led": {
+      "ndcg@10": 0.3539992835981659,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.0
+     },
+     "topic": {
+      "ndcg@10": 0.8498947223872518,
+      "precision@10": 0.9666666666666667,
+      "strict_precision@10": 0.7333333333333334
+     }
+    },
+    "complete": true,
+    "ndcg@10": 0.6746543110827108,
+    "per_prompt": {
+     "bodies": {
+      "ndcg@10": 0.42843335962488815,
+      "precision@10": 0.4,
+      "strict_precision@10": 0.1
+     },
+     "christmas": {
+      "ndcg@10": 1.0,
+      "precision@10": 1.0,
+      "strict_precision@10": 1.0
+     },
+     "cozy": {
+      "ndcg@10": 0.577049788737364,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.4
+     },
+     "heist": {
+      "ndcg@10": 0.5863661282114359,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.3
+     },
+     "hidden": {
+      "ndcg@10": 0.3539992835981659,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.0
+     },
+     "korean90s": {
+      "ndcg@10": 0.914856882358379,
+      "precision@10": 0.9,
+      "strict_precision@10": 0.9
+     },
+     "mindbend": {
+      "ndcg@10": 0.49381638943742556,
+      "precision@10": 0.6,
+      "strict_precision@10": 0.1
+     },
+     "political": {
+      "ndcg@10": 0.6605656561407094,
+      "precision@10": 0.8,
+      "strict_precision@10": 0.5
+     },
+     "road": {
+      "ndcg@10": 0.6762396028985845,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.5
+     },
+     "villeneuve": {
+      "ndcg@10": 0.7665522919525457,
+      "precision@10": 0.7,
+      "strict_precision@10": 0.5
+     },
+     "workplace": {
+      "ndcg@10": 0.9633180389503199,
+      "precision@10": 1.0,
+      "strict_precision@10": 0.9
+     }
+    },
+    "precision@10": 0.7636363636363637,
+    "strict_precision@10": 0.4727272727272727
+   }
+  }
+ },
+ "random_baseline": {
+  "hit@5": {
+   "all": 0.023550664877602875,
+   "movie": 0.018761726078799248,
+   "tv": 0.0308166409861325
+  },
+  "recall@10": {
+   "all": 0.023550664877602875,
+   "movie": 0.018761726078799248,
+   "tv": 0.030816640986132498
+  }
+ },
+ "title_to_title": {
+  "embeddinggemma-300m": {
+   "a_soup": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6465753424657533,
+     "movie": 0.6272727272727274,
+     "tv": 0.6758620689655174
+    },
+    "recall@10": {
+     "all": 0.5780821917808219,
+     "movie": 0.5477272727272726,
+     "tv": 0.6241379310344827
+    }
+   },
+   "b_soup_overview": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.5232876712328768,
+     "movie": 0.4772727272727273,
+     "tv": 0.5931034482758621
+    },
+    "recall@10": {
+     "all": 0.4452054794520548,
+     "movie": 0.40227272727272734,
+     "tv": 0.5103448275862069
+    }
+   },
+   "c_profile": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.4657534246575342,
+     "movie": 0.44090909090909086,
+     "tv": 0.503448275862069
+    },
+    "recall@10": {
+     "all": 0.38767123287671235,
+     "movie": 0.35,
+     "tv": 0.44482758620689644
+    }
+   },
+   "d_profile_genres": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.49315068493150693,
+     "movie": 0.4681818181818182,
+     "tv": 0.5310344827586208
+    },
+    "recall@10": {
+     "all": 0.4273972602739726,
+     "movie": 0.3954545454545455,
+     "tv": 0.4758620689655172
+    }
+   },
+   "e_soup_overview": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6410958904109589,
+     "movie": 0.6227272727272728,
+     "tv": 0.6689655172413793
+    },
+    "recall@10": {
+     "all": 0.5657534246575342,
+     "movie": 0.5272727272727273,
+     "tv": 0.6241379310344828
+    }
+   },
+   "f_profile_soup": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6438356164383562,
+     "movie": 0.5909090909090908,
+     "tv": 0.7241379310344829
+    },
+    "recall@10": {
+     "all": 0.5383561643835616,
+     "movie": 0.4954545454545455,
+     "tv": 0.603448275862069
+    }
+   }
+  },
+  "granite-r2": {
+   "a_soup": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6246575342465753,
+     "movie": 0.6318181818181818,
+     "tv": 0.6137931034482759
+    },
+    "recall@10": {
+     "all": 0.5602739726027397,
+     "movie": 0.5454545454545454,
+     "tv": 0.5827586206896551
+    }
+   },
+   "b_soup_overview": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.4520547945205479,
+     "movie": 0.459090909090909,
+     "tv": 0.44137931034482747
+    },
+    "recall@10": {
+     "all": 0.3945205479452055,
+     "movie": 0.3795454545454545,
+     "tv": 0.41724137931034483
+    }
+   },
+   "c_profile": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.41369863013698627,
+     "movie": 0.35454545454545455,
+     "tv": 0.5034482758620689
+    },
+    "recall@10": {
+     "all": 0.37808219178082186,
+     "movie": 0.3386363636363636,
+     "tv": 0.4379310344827586
+    }
+   },
+   "d_profile_genres": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.46301369863013697,
+     "movie": 0.4045454545454545,
+     "tv": 0.5517241379310345
+    },
+    "recall@10": {
+     "all": 0.38493150684931504,
+     "movie": 0.34545454545454546,
+     "tv": 0.4448275862068965
+    }
+   },
+   "e_soup_overview": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6273972602739726,
+     "movie": 0.6181818181818182,
+     "tv": 0.6413793103448275
+    },
+    "recall@10": {
+     "all": 0.541095890410959,
+     "movie": 0.5340909090909091,
+     "tv": 0.5517241379310345
+    }
+   }
+  },
+  "granite-small-r2": {
+   "a_soup": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6273972602739727,
+     "movie": 0.640909090909091,
+     "tv": 0.6068965517241378
+    },
+    "recall@10": {
+     "all": 0.5972602739726027,
+     "movie": 0.5886363636363637,
+     "tv": 0.6103448275862069
+    }
+   },
+   "b_soup_overview": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.5397260273972604,
+     "movie": 0.5363636363636364,
+     "tv": 0.5448275862068965
+    },
+    "recall@10": {
+     "all": 0.4342465753424658,
+     "movie": 0.41590909090909095,
+     "tv": 0.4620689655172413
+    }
+   },
+   "c_profile": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.4438356164383561,
+     "movie": 0.4090909090909091,
+     "tv": 0.496551724137931
+    },
+    "recall@10": {
+     "all": 0.3575342465753425,
+     "movie": 0.3181818181818182,
+     "tv": 0.4172413793103448
+    }
+   },
+   "d_profile_genres": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.47397260273972597,
+     "movie": 0.45454545454545453,
+     "tv": 0.503448275862069
+    },
+    "recall@10": {
+     "all": 0.39863013698630134,
+     "movie": 0.37727272727272737,
+     "tv": 0.43103448275862066
+    }
+   },
+   "e_soup_overview": {
+    "anchors": {
+     "all": 73,
+     "movie": 44,
+     "tv": 29
+    },
+    "hit@5": {
+     "all": 0.6876712328767124,
+     "movie": 0.7045454545454546,
+     "tv": 0.6620689655172414
+    },
+    "recall@10": {
+     "all": 0.5917808219178082,
+     "movie": 0.5818181818181817,
+     "tv": 0.606896551724138
+    }
+   }
+  }
+ }
+}
