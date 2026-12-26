@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from curio.clients.embeddings import EmbeddingError
 from curio.clients.letterboxd import LetterboxdError
 from curio.clients.providers import KeyType
 from curio.clients.ratelimit import RateLimiter
@@ -110,6 +111,7 @@ USER_FACING_ERRORS: tuple[type[Exception], ...] = (
     KeyPausedError,
     PermanentJobError,
     SimklError,
+    EmbeddingError,
 )
 
 

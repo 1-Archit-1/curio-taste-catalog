@@ -78,8 +78,11 @@ class MediaItem(Base):
     collection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     collection_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     hydrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # gemini-embedding-001 reduced to 768 dimensions and L2-normalized.
+    # L2-normalized 768-d vector from the local model (ADR 0011). `embedding_model` records the
+    # model and text version that produced it (`services.media.embedding_version`); a row whose
+    # version differs from the configured one is treated as missing and re-embedded.
     embedding: Mapped[list[float] | None] = mapped_column(Vector(768), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

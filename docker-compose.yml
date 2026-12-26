@@ -73,6 +73,12 @@ services:
       # Compose has no env_file, so these must be passed explicitly to reach the container.
       TMDB_REQUESTS_PER_SECOND_TOTAL: ${TMDB_REQUESTS_PER_SECOND_TOTAL:-40}
       WORKER_PROCESS_COUNT: ${WORKER_REPLICAS:-1}
+      # Local embedding model (ADR 0011): ONNX Runtime threads per worker process.
+      EMBEDDING_THREADS: ${EMBEDDING_THREADS:-4}
+    # Downloaded embedding model files (about 1.26 GB), shared by every replica. The image sets
+    # EMBEDDING_CACHE_DIR to this path; downloads are serialized with a file lock.
+    volumes:
+      - models:/var/cache/curio/models
     command: ["python", "-m", "curio.worker"]
     restart: unless-stopped
     deploy:
@@ -83,3 +89,4 @@ services:
 
 volumes:
   pgdata:
+  models:

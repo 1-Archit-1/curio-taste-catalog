@@ -1,6 +1,5 @@
 import json
 import logging
-import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -8,8 +7,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select, update
 
-from curio.clients.embeddings import BASE_URL as GEMINI_URL
-from curio.clients.embeddings import EMBEDDING_DIMENSIONS, EmbeddingError, GeminiEmbedder
+from curio.clients.embeddings import EMBEDDING_DIMENSIONS, EmbeddingError, LocalEmbedder
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import BASE_URL, TmdbAuthError, TmdbClient, TmdbError, TmdbRef
 from curio.db.models.catalogs import MediaItem
@@ -19,6 +17,23 @@ from curio.settings import Settings
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "tmdb"
 SETTINGS = Settings(_env_file=None, database_url="postgresql://unused")
+VERSION = media_service.embedding_version(SETTINGS.embedding_model)
+
+
+class FakeEmbedder:
+    """Returns unit vectors without loading a model. `fail_on` is a 1-based call number."""
+
+    model_id = SETTINGS.embedding_model
+
+    def __init__(self, fail_on: int | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.fail_on = fail_on
+
+    async def embed_documents(self, texts):
+        self.calls.append(list(texts))
+        if len(self.calls) == self.fail_on:
+            raise EmbeddingError("model failed")
+        return [[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1) for _ in texts]
 
 
 def load(name: str) -> dict:
@@ -203,28 +218,17 @@ async def test_missing_title_is_skipped(session, tmdb, respx_mock):
     assert items == []
 
 
-async def test_embed_missing_stores_normalized_vectors_once(session, tmdb, tmdb_routes, respx_mock):
+async def test_embed_missing_stores_vectors_once_with_their_version(session, tmdb, tmdb_routes):
     await media_service.hydrate_titles(
         session, tmdb, [TmdbRef("movie", 603), TmdbRef("movie", 1836920)], settings=SETTINGS
     )
-
-    def reply(request: httpx.Request) -> httpx.Response:
-        n = len(json.loads(request.content)["requests"])
-        return httpx.Response(
-            200, json={"embeddings": [{"values": [2.0] * EMBEDDING_DIMENSIONS}] * n}
-        )
-
-    gemini = respx_mock.post(
-        f"{GEMINI_URL}/models/{SETTINGS.embedding_model}:batchEmbedContents"
-    ).mock(side_effect=reply)
-    embedder = GeminiEmbedder("gemini-key", SETTINGS.embedding_model)
+    embedder = FakeEmbedder()
     keys = [("movie", 603), ("movie", 1836920)]
-
     assert await media_service.embed_missing(session, embedder, keys) == 2
-    # Second call finds nothing missing, so Gemini is not called again.
+    # Second call finds nothing missing, so the model is not run again.
     assert await media_service.embed_missing(session, embedder, keys) == 0
-    await embedder.aclose()
-    assert gemini.call_count == 1
+    assert len(embedder.calls) == 1
+    assert embedder.calls[0][0].startswith("Genres: ")  # ADR 0011 text, no name or year
 
     rows = (
         await session.scalars(select(MediaItem).where(MediaItem.tmdb_id.in_([603, 1836920])))
@@ -232,10 +236,36 @@ async def test_embed_missing_stores_normalized_vectors_once(session, tmdb, tmdb_
     for row in rows:
         await session.refresh(row)
         assert len(row.embedding) == EMBEDDING_DIMENSIONS
-        assert math.isclose(math.sqrt(sum(x * x for x in row.embedding)), 1.0, rel_tol=1e-6)
+        assert row.embedding_model == VERSION == "embeddinggemma-300m/text-v1"
 
 
-def test_embedding_text_includes_title_metadata():
+async def test_rows_from_another_model_or_text_version_are_re_embedded(session):
+    await media_repo.upsert_hydrated(session, **_EMBEDDING_FIELDS)
+    old = [0.5] * EMBEDDING_DIMENSIONS
+    for other in ("embeddinggemma-300m/text-v0", "granite-r2/text-v1"):
+        await session.execute(
+            update(MediaItem)
+            .where(MediaItem.tmdb_id == 603)
+            .values(embedding=old, embedding_model=other)
+        )
+        embedder = FakeEmbedder()
+        assert await media_service.embed_missing(session, embedder, [("movie", 603)]) == 1
+        item = await session.get(MediaItem, ("movie", 603))
+        await session.refresh(item)
+        assert item.embedding_model == VERSION and item.embedding[0] == 1.0
+    # A vector of the current version is left alone.
+    assert await media_service.embed_missing(session, FakeEmbedder(), [("movie", 603)]) == 0
+
+
+def test_get_embedder_needs_no_key_and_loads_nothing():
+    embedder = media_service.get_embedder(SETTINGS)
+    assert isinstance(embedder, LocalEmbedder)
+    assert embedder.model_id == SETTINGS.embedding_model
+    assert not embedder.loaded
+    assert media_service.get_embedder(SETTINGS) is embedder  # one per process
+
+
+def test_embedding_text_is_metadata_then_overview_without_name_or_year():
     item = MediaItem(
         media_type="movie",
         tmdb_id=1,
@@ -249,13 +279,13 @@ def test_embedding_text_includes_title_metadata():
     )
     text = media_service.embedding_text(item)
     assert text.splitlines() == [
-        "The Matrix (1999)",
         "Genres: Action, Science Fiction",
         "Keywords: dystopia",
         "Director: Lana Wachowski",
         "A hacker.",
     ]
     assert "Keanu Reeves" not in text and "Cast" not in text
+    assert "The Matrix" not in text and "1999" not in text
 
 
 def test_per_process_rate_limit_divides_total_budget():
@@ -305,17 +335,13 @@ async def test_clients_get_keys_only_through_key_access_function(
         await client.hydrate("movie", 603)
     assert route.calls.last.request.url.params["api_key"] == "tmdb-secret-0123456789abcdef"
 
-    embedder = await media_service.embedder_for_user(
-        session,
-        audit_session_factory=audit_session_factory,
-        user_id=user.id,
-        job_id="job-1",
-        settings=settings,
-    )
-    await embedder.aclose()
+    # Embedding reads no key: building the embedder and embedding leave no audit entry.
+    await media_repo.upsert_hydrated(session, **_EMBEDDING_FIELDS)
+    media_service.get_embedder(settings)
+    await media_service.embed_missing(session, FakeEmbedder(), [("movie", 603)])
 
     entries = await keys_service.list_user_audit_entries(session, user_id=user.id)
-    assert {e.key_type for e in entries} == {"tmdb", "gemini"}
+    assert {e.key_type for e in entries} == {"tmdb"}
 
 
 async def test_imdb_id_collision_keeps_metadata_without_poisoning_transaction(
@@ -350,30 +376,28 @@ async def test_partial_failure_stores_successes_then_raises(session, tmdb, respx
     assert stored is not None and stored.hydrated_at is not None
 
 
-async def test_embeddings_stored_per_batch_and_never_overwritten(
-    session, tmdb, tmdb_routes, respx_mock
-):
+async def test_embeddings_stored_per_batch_and_never_overwritten(session, tmdb, tmdb_routes):
     await media_service.hydrate_titles(
         session, tmdb, [TmdbRef("movie", 603), TmdbRef("movie", 1836920)], settings=SETTINGS
     )
-    ok = httpx.Response(200, json={"embeddings": [{"values": [1.0] * EMBEDDING_DIMENSIONS}]})
-    respx_mock.post(f"{GEMINI_URL}/models/{SETTINGS.embedding_model}:batchEmbedContents").mock(
-        side_effect=[ok, httpx.Response(400)]
-    )
     keys = [("movie", 603), ("movie", 1836920)]
-    async with GeminiEmbedder("k", SETTINGS.embedding_model, batch_size=1) as embedder:
-        with pytest.raises(EmbeddingError):
-            await media_service.embed_missing(session, embedder, keys)
+    with pytest.raises(EmbeddingError):
+        await media_service.embed_missing(session, FakeEmbedder(fail_on=2), keys, batch_size=1)
+
     first = await session.get(MediaItem, ("movie", 603))
     second = await session.get(MediaItem, ("movie", 1836920))
     await session.refresh(first)
     await session.refresh(second)
     assert first.embedding is not None  # the first batch survived the second batch's failure
-    assert second.embedding is None
+    assert second.embedding is None and second.embedding_model is None
 
-    # An embedding that already exists is not overwritten.
+    # An embedding of the same version that already exists is not overwritten.
     await media_repo.set_embedding(
-        session, media_type="movie", tmdb_id=603, embedding=[0.5] * EMBEDDING_DIMENSIONS
+        session,
+        media_type="movie",
+        tmdb_id=603,
+        embedding=[0.5] * EMBEDDING_DIMENSIONS,
+        version=VERSION,
     )
     await session.refresh(first)
     assert first.embedding[0] != 0.5
@@ -713,8 +737,6 @@ _EMBEDDING_FIELDS = dict(
     collection_name=None,
 )
 _CHANGED = {
-    "name": "The Matrix Reloaded",
-    "year": 2003,
     "description": "A hacker, again.",
     "genres": ["Action", "Science Fiction"],
     "keywords": ["dystopia", "simulation"],
@@ -725,7 +747,11 @@ _CHANGED = {
 async def _stored_embedding(session, **overrides):
     await media_repo.upsert_hydrated(session, **_EMBEDDING_FIELDS)
     await media_repo.set_embedding(
-        session, media_type="movie", tmdb_id=603, embedding=[0.5] * EMBEDDING_DIMENSIONS
+        session,
+        media_type="movie",
+        tmdb_id=603,
+        embedding=[0.5] * EMBEDDING_DIMENSIONS,
+        version=VERSION,
     )
     item = await media_repo.upsert_hydrated(session, **{**_EMBEDDING_FIELDS, **overrides})
     await session.refresh(item)
@@ -736,6 +762,8 @@ async def test_refresh_with_unchanged_embedding_inputs_keeps_the_vector(session)
     item = await _stored_embedding(
         session,
         # Fields the embedding does not use may change.
+        name="The Matrix (Remastered)",
+        year=2000,
         rating=7.0,
         vote_count=500,
         cast_names=["Someone Else"],
@@ -743,13 +771,14 @@ async def test_refresh_with_unchanged_embedding_inputs_keeps_the_vector(session)
         keyword_ids=[4565, 1],
     )
     assert item.embedding is not None and item.embedding[0] == 0.5
+    assert item.embedding_model == VERSION
     assert item.vote_count == 500
 
 
 @pytest.mark.parametrize("column", sorted(_CHANGED))
 async def test_refresh_clears_the_vector_when_an_embedding_input_changed(session, column):
     item = await _stored_embedding(session, **{column: _CHANGED[column]})
-    assert item.embedding is None
+    assert item.embedding is None and item.embedding_model is None
     assert getattr(item, column) == _CHANGED[column]
 
 
@@ -775,7 +804,8 @@ def test_embedding_input_columns_match_embedding_text():
     assert set(_CHANGED) == set(media_repo.EMBEDDING_INPUT_COLUMNS)
     for column, value in _CHANGED.items():
         assert media_service.embedding_text(make(**{column: value})) != base_text, column
-    assert media_service.embedding_text(make(cast_names=["Other"])) == base_text
+    for column, value in {"cast_names": ["Other"], "name": "Other", "year": 1990}.items():
+        assert media_service.embedding_text(make(**{column: value})) == base_text, column
 
 
 async def test_stale_refresh_keeps_embedding_when_tmdb_data_is_unchanged(session, tmdb, respx_mock):
@@ -786,7 +816,11 @@ async def test_stale_refresh_keeps_embedding_when_tmdb_data_is_unchanged(session
         session, tmdb, [TmdbRef("movie", 603)], settings=SETTINGS
     )
     await media_repo.set_embedding(
-        session, media_type="movie", tmdb_id=603, embedding=[0.25] * EMBEDDING_DIMENSIONS
+        session,
+        media_type="movie",
+        tmdb_id=603,
+        embedding=[0.25] * EMBEDDING_DIMENSIONS,
+        version=VERSION,
     )
     await session.execute(update(MediaItem).values(hydrated_at=_age(8)))
     [refreshed] = await media_service.hydrate_titles(

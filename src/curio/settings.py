@@ -1,3 +1,4 @@
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
@@ -48,10 +49,17 @@ class Settings(BaseSettings):
         ),
     )
 
-    # Embeddings (#4). The stored column is vector(768); changing the dimension needs a migration.
-    embedding_model: str = "gemini-embedding-001"
-    # Gemini batchEmbedContents accepts at most 100 requests per call.
-    embedding_batch_size: int = Field(default=100, ge=1, le=100)
+    # Embeddings (ADR 0011, #41): a local ONNX model run in the worker. Must be a key of
+    # `curio.clients.embeddings.MODELS`. The stored column is vector(768); changing the dimension
+    # needs a migration, and changing the model re-embeds the cache lazily.
+    embedding_model: str = "embeddinggemma-300m"
+    # Where model files are downloaded on first use. Shared by every worker on a host (compose
+    # mounts a volume here); downloads are serialized with a file lock.
+    embedding_cache_dir: Path = Field(
+        default_factory=lambda: Path.home() / ".cache" / "curio" / "models"
+    )
+    # ONNX Runtime intra-op threads per process that embeds.
+    embedding_threads: int = Field(default=4, ge=1)
 
     # Process-split sealed-box keypair (ADR 0002):
     # - API processes receive only KEY_PUBLIC_KEY (can encrypt, never decrypt).
@@ -73,6 +81,15 @@ class Settings(BaseSettings):
     simkl_client_id: str | None = None
     simkl_client_secret: SecretStr | None = None
     simkl_redirect_uri: str | None = None
+
+    @field_validator("embedding_model")
+    @classmethod
+    def _embedding_model_is_registered(cls, value: str) -> str:
+        from curio.clients.embeddings import MODELS
+
+        if value not in MODELS:
+            raise ValueError(f"EMBEDDING_MODEL must be one of {sorted(MODELS)}, got {value!r}")
+        return value
 
     @field_validator("simkl_client_id", "simkl_client_secret", "simkl_redirect_uri", mode="before")
     @classmethod

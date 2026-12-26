@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 # `MediaItem` columns that `services.media.embedding_text` is built from. A refresh that changes
 # any of them invalidates the stored embedding; keep this in step with that function.
-EMBEDDING_INPUT_COLUMNS = ("name", "year", "genres", "keywords", "directors", "description")
+EMBEDDING_INPUT_COLUMNS = ("genres", "keywords", "directors", "description")
 
 
 async def get_hydrated(
@@ -127,10 +127,11 @@ async def upsert_hydrated(
             )
         )
         embedding = case((inputs_changed, null()), else_=MediaItem.embedding)
+        embedding_model = case((inputs_changed, null()), else_=MediaItem.embedding_model)
         stmt = (
             insert.on_conflict_do_update(
                 index_elements=["media_type", "tmdb_id"],
-                set_={**row_values, "embedding": embedding},
+                set_={**row_values, "embedding": embedding, "embedding_model": embedding_model},
             )
             .returning(MediaItem)
             .execution_options(populate_existing=True)
@@ -156,10 +157,14 @@ async def upsert_hydrated(
         return await run({**values, "imdb_id": None})
 
 
+def _needs_embedding(version: str):
+    return or_(MediaItem.embedding.is_(None), MediaItem.embedding_model.is_distinct_from(version))
+
+
 async def list_missing_embeddings(
-    session: AsyncSession, keys: Sequence[MediaKey]
+    session: AsyncSession, keys: Sequence[MediaKey], *, version: str
 ) -> list[MediaItem]:
-    """Hydrated rows among `keys` that have no embedding yet."""
+    """Hydrated rows among `keys` with no embedding, or one from a different `version`."""
     if not keys:
         return []
     rows = await session.scalars(
@@ -167,7 +172,7 @@ async def list_missing_embeddings(
         .where(
             tuple_(MediaItem.media_type, MediaItem.tmdb_id).in_(list(keys)),
             MediaItem.hydrated_at.is_not(None),
-            MediaItem.embedding.is_(None),
+            _needs_embedding(version),
         )
         .order_by(MediaItem.media_type, MediaItem.tmdb_id)
     )
@@ -175,14 +180,20 @@ async def list_missing_embeddings(
 
 
 async def set_embedding(
-    session: AsyncSession, *, media_type: str, tmdb_id: int, embedding: list[float]
+    session: AsyncSession,
+    *,
+    media_type: str,
+    tmdb_id: int,
+    embedding: list[float],
+    version: str,
 ) -> None:
+    """Store a vector unless the row already has one of the same `version`."""
     await session.execute(
         update(MediaItem)
         .where(
             MediaItem.media_type == media_type,
             MediaItem.tmdb_id == tmdb_id,
-            MediaItem.embedding.is_(None),
+            _needs_embedding(version),
         )
-        .values(embedding=embedding, updated_at=func.now())
+        .values(embedding=embedding, embedding_model=version, updated_at=func.now())
     )

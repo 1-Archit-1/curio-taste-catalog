@@ -31,6 +31,10 @@ RUN uv sync --locked --no-dev
 COPY --from=frontend-builder /frontend/dist /app/frontend/dist
 
 RUN useradd --system --uid 10001 curio
+# Embedding model files are downloaded here on first use, not baked into the image (ADR 0011).
+# Compose mounts a volume at this path; a new named volume copies this directory's ownership.
+ENV EMBEDDING_CACHE_DIR=/var/cache/curio/models
+RUN mkdir -p "$EMBEDDING_CACHE_DIR" && chown curio "$EMBEDDING_CACHE_DIR"
 USER curio
 
 ENV PATH="/app/.venv/bin:$PATH"

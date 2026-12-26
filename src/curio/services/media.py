@@ -10,15 +10,17 @@ but the `*_titles` helpers drop them, since they can't be served to Stremio. The
 """
 
 import asyncio
+import functools
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
+from pathlib import Path
+from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from curio.clients.embeddings import GeminiEmbedder
-from curio.clients.providers import KeyType
+from curio.clients.embeddings import MODELS, LocalEmbedder
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import (
     MediaType,
@@ -68,27 +70,19 @@ async def tmdb_client_for_user(
     return TmdbClient(key, limiter)
 
 
-async def embedder_for_user(
-    session: AsyncSession,
-    *,
-    audit_session_factory: async_sessionmaker[AsyncSession],
-    user_id: UUID,
-    job_id: str | None,
-    settings: Settings,
-) -> GeminiEmbedder:
-    """Build an embedder with the user's Gemini key, obtained only via the key-access function."""
-    resolved = await keys_service.get_llm_key(
-        session,
-        audit_session_factory=audit_session_factory,
-        user_id=user_id,
-        job_id=job_id,
-        reason="title embedding",
-        private_key=settings.key_private_key,
-        provider=KeyType.GEMINI,
+def get_embedder(settings: Settings) -> LocalEmbedder:
+    """The process-wide embedder for the configured model. Needs no API key (ADR 0011).
+
+    The model loads on the first embed call, so processes that never embed never load it.
+    """
+    return _embedder(
+        settings.embedding_model, settings.embedding_cache_dir, settings.embedding_threads
     )
-    return GeminiEmbedder(
-        resolved.api_key, settings.embedding_model, batch_size=settings.embedding_batch_size
-    )
+
+
+@functools.cache
+def _embedder(model: str, cache_dir: Path, threads: int) -> LocalEmbedder:
+    return LocalEmbedder(MODELS[model], cache_dir=cache_dir, threads=threads)
 
 
 def _dedupe(refs: Iterable[TmdbRef]) -> list[MediaKey]:
@@ -130,7 +124,7 @@ async def hydrate_titles(
     Two workers may fetch the same new title at once. The upsert keeps the data consistent; the
     cost is one duplicate TMDB request, which we accept. Rows are written in sorted key order
     so concurrent callers can't deadlock on each other's row locks. Commit before calling
-    `embed_missing` so row locks aren't held across Gemini network calls.
+    `embed_missing` so row locks aren't held while the model runs.
     """
     keys = _dedupe(refs)
     cached, stale = await media_repo.get_hydrated(
@@ -369,9 +363,22 @@ async def similar_unexcluded_titles(
     )
 
 
+# Bump when `embedding_text` changes, so stored vectors built from the old text are re-embedded.
+EMBEDDING_TEXT_VERSION = "text-v1"
+
+
+def embedding_version(model_id: str) -> str:
+    """The value stored in `media_items.embedding_model`: the model and the text it embedded."""
+    return f"{model_id}/{EMBEDDING_TEXT_VERSION}"
+
+
 def embedding_text(item: MediaItem) -> str:
-    """Text embedded for a title. Cast is stored for display and filtering but left out here."""
-    parts = [f"{item.name} ({item.year})" if item.year else item.name]
+    """Text embedded for a title (ADR 0011 §2, eval variant `e_soup_overview`).
+
+    The name and year are left out (they pull titles toward others with similar names), and so
+    is the cast. Keep `media_repo.EMBEDDING_INPUT_COLUMNS` in step with the fields used here.
+    """
+    parts = []
     if item.genres:
         parts.append("Genres: " + ", ".join(item.genres))
     if item.keywords:
@@ -383,22 +390,38 @@ def embedding_text(item: MediaItem) -> str:
     return "\n".join(parts)
 
 
-async def embed_missing(
-    session: AsyncSession, embedder: GeminiEmbedder, keys: Sequence[MediaKey]
-) -> int:
-    """Embed hydrated titles among `keys` that lack an embedding. Returns how many were stored.
+class DocumentEmbedder(Protocol):
+    model_id: str
 
-    Vectors are written to `session` after each batch, and a failure on a later batch raises
-    after earlier batches were written. Those writes survive only if the caller commits before
-    re-raising; a caller that rolls back on exception (like `api.deps.get_session`) discards
-    them, along with the Gemini spend they represent.
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+
+async def embed_missing(
+    session: AsyncSession,
+    embedder: DocumentEmbedder,
+    keys: Sequence[MediaKey],
+    *,
+    batch_size: int = 256,
+) -> int:
+    """Embed hydrated titles among `keys` whose vector is missing or from another version.
+
+    A row counts as missing when it has no vector or its `embedding_model` differs from
+    `embedding_version(embedder.model_id)`. Vectors are written to `session` after each batch
+    of `batch_size`; a failure on a later batch raises after earlier batches were written, and
+    those survive only if the caller commits. Embedding reads no API key, and its errors
+    (`EmbeddingError`) never pause one.
     """
-    items = await media_repo.list_missing_embeddings(session, keys)
-    for start in range(0, len(items), embedder.batch_size):
-        batch = items[start : start + embedder.batch_size]
-        vectors = await embedder.embed([embedding_text(i) for i in batch])
+    version = embedding_version(embedder.model_id)
+    items = await media_repo.list_missing_embeddings(session, keys, version=version)
+    for start in range(0, len(items), batch_size):
+        batch = items[start : start + batch_size]
+        vectors = await embedder.embed_documents([embedding_text(i) for i in batch])
         for item, vector in zip(batch, vectors, strict=True):
             await media_repo.set_embedding(
-                session, media_type=item.media_type, tmdb_id=item.tmdb_id, embedding=vector
+                session,
+                media_type=item.media_type,
+                tmdb_id=item.tmdb_id,
+                embedding=vector,
+                version=version,
             )
     return len(items)
