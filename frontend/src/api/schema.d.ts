@@ -193,23 +193,6 @@ export interface paths {
         patch: operations["update_preset_api_presets__preset_id__patch"];
         trace?: never;
     };
-    "/api/presets/{preset_id}/candidates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Preset Candidates */
-        get: operations["list_preset_candidates_api_presets__preset_id__candidates_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/presets/{preset_id}/jobs/latest": {
         parameters: {
             query?: never;
@@ -247,6 +230,23 @@ export interface paths {
          *     paused.
          */
         post: operations["regenerate_preset_api_presets__preset_id__regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/presets/{preset_id}/titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Preset Titles */
+        get: operations["list_preset_titles_api_presets__preset_id__titles_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -614,16 +614,6 @@ export interface components {
              */
             role: "self" | "taste" | "pick_list";
         };
-        /** CandidateListResponse */
-        CandidateListResponse: {
-            /** Candidates */
-            candidates: components["schemas"]["CandidateOut"][];
-            /**
-             * Preset Id
-             * Format: uuid
-             */
-            preset_id: string;
-        };
         /** CandidateMatchOut */
         CandidateMatchOut: {
             /** Confidence */
@@ -637,36 +627,6 @@ export interface components {
             name: string;
             /** Tmdb Id */
             tmdb_id: number;
-            /** Year */
-            year?: number | null;
-        };
-        /** CandidateOut */
-        CandidateOut: {
-            /** Blurb */
-            blurb?: string | null;
-            /** Description */
-            description?: string | null;
-            /** Imdb Id */
-            imdb_id?: string | null;
-            /**
-             * Media Type
-             * @enum {string}
-             */
-            media_type: "movie" | "series";
-            /** Name */
-            name: string;
-            /** Position */
-            position: number;
-            /** Poster */
-            poster: string;
-            /** Rating */
-            rating?: number | null;
-            /** Tmdb Id */
-            tmdb_id: number;
-            /** Veto Kind */
-            veto_kind?: ("seen" | "not_for_me") | null;
-            /** Watch Status */
-            watch_status?: string | null;
             /** Year */
             year?: number | null;
         };
@@ -899,6 +859,46 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** PresetTitleListResponse */
+        PresetTitleListResponse: {
+            /**
+             * Preset Id
+             * Format: uuid
+             */
+            preset_id: string;
+            /** Titles */
+            titles: components["schemas"]["PresetTitleOut"][];
+        };
+        /** PresetTitleOut */
+        PresetTitleOut: {
+            /** Blurb */
+            blurb?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Imdb Id */
+            imdb_id?: string | null;
+            /**
+             * Media Type
+             * @enum {string}
+             */
+            media_type: "movie" | "series";
+            /** Name */
+            name: string;
+            /** Poster */
+            poster: string;
+            /** Rank */
+            rank: number;
+            /** Rating */
+            rating?: number | null;
+            /** Tmdb Id */
+            tmdb_id: number;
+            /** Veto Kind */
+            veto_kind?: ("seen" | "not_for_me") | null;
+            /** Watch Status */
+            watch_status?: string | null;
+            /** Year */
+            year?: number | null;
         };
         /**
          * PresetUpdateRequest
@@ -1576,37 +1576,6 @@ export interface operations {
             };
         };
     };
-    list_preset_candidates_api_presets__preset_id__candidates_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                preset_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CandidateListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_latest_preset_job_api_presets__preset_id__jobs_latest_get: {
         parameters: {
             query?: never;
@@ -1656,6 +1625,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_preset_titles_api_presets__preset_id__titles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetTitleListResponse"];
                 };
             };
             /** @description Validation Error */

@@ -37,7 +37,7 @@ class Job(Base):
         CheckConstraint(_JOB_STATUS_CHECK, name="jobs_status_check"),
         ForeignKeyConstraint(
             ["user_id", "preset_id"],
-            ["presets.user_id", "presets.id"],
+            ["catalog_presets.user_id", "catalog_presets.id"],
             ondelete="CASCADE",
             name="fk_jobs_preset",
         ),
@@ -155,7 +155,7 @@ class Run(Base):
         CheckConstraint(_RUN_STATUS_CHECK, name="runs_status_check"),
         ForeignKeyConstraint(
             ["user_id", "preset_id"],
-            ["presets.user_id", "presets.id"],
+            ["catalog_presets.user_id", "catalog_presets.id"],
             ondelete="CASCADE",
             name="fk_runs_preset",
         ),

@@ -6,7 +6,7 @@ import styles from "./CatalogsPage.module.css";
 
 type SlotOut = components["schemas"]["SlotOut"];
 type PresetOut = components["schemas"]["PresetOut"];
-type CandidateOut = components["schemas"]["CandidateOut"];
+type PresetTitleOut = components["schemas"]["PresetTitleOut"];
 type VetoOut = components["schemas"]["VetoOut"];
 type JobOut = components["schemas"]["JobOut"];
 type RunEventOut = components["schemas"]["RunEventOut"];
@@ -19,7 +19,7 @@ interface StatusMessage {
 }
 
 /** Titles are keyed by TMDB `(media_type, tmdb_id)`; `imdb_id` may be missing. */
-type TitleKey = Pick<CandidateOut, "media_type" | "tmdb_id">;
+type TitleKey = Pick<PresetTitleOut, "media_type" | "tmdb_id">;
 
 function sameTitle(a: TitleKey, b: TitleKey): boolean {
   return a.media_type === b.media_type && a.tmdb_id === b.tmdb_id;
@@ -52,8 +52,8 @@ export function CatalogsPage() {
   const [slots, setSlots] = useState<SlotOut[]>([]);
   const [presets, setPresets] = useState<PresetOut[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
-  const [candidates, setCandidates] = useState<CandidateOut[]>([]);
-  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [titles, setTitles] = useState<PresetTitleOut[]>([]);
+  const [loadingTitles, setLoadingTitles] = useState(false);
 
   const [tmdbConfigured, setTmdbConfigured] = useState(false);
   const [tmdbPausedReason, setTmdbPausedReason] = useState<string | null>(null);
@@ -88,15 +88,15 @@ export function CatalogsPage() {
   const [editName, setEditName] = useState("");
   const [editMinRating, setEditMinRating] = useState("");
 
-  const loadCandidates = useCallback(async (presetId: string) => {
-    setLoadingCandidates(true);
+  const loadTitles = useCallback(async (presetId: string) => {
+    setLoadingTitles(true);
     const { data, error, response } = await apiClient.GET(
-      "/api/presets/{preset_id}/candidates",
+      "/api/presets/{preset_id}/titles",
       { params: { path: { preset_id: presetId } } },
     );
-    setLoadingCandidates(false);
+    setLoadingTitles(false);
     if (response.ok && data) {
-      setCandidates(data.candidates);
+      setTitles(data.titles);
     } else if (response.status !== 401) {
       setVetoStatus({
         text: extractErrorDetail(error, "Could not load preset titles."),
@@ -165,7 +165,7 @@ export function CatalogsPage() {
 
   useEffect(() => {
     if (!selectedPresetId) {
-      setCandidates([]);
+      setTitles([]);
       setActiveJob(null);
       setJobEvents([]);
       setRegenerateError(null);
@@ -175,7 +175,7 @@ export function CatalogsPage() {
     setActiveJob(null);
     setJobEvents([]);
     setRegenerateError(null);
-    void loadCandidates(selectedPresetId);
+    void loadTitles(selectedPresetId);
     void (async () => {
       const { data, response } = await apiClient.GET(
         "/api/presets/{preset_id}/jobs/latest",
@@ -190,7 +190,7 @@ export function CatalogsPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPresetId, loadCandidates]);
+  }, [selectedPresetId, loadTitles]);
 
   const activeJobId = activeJob?.id ?? null;
   const activeJobStatus = activeJob?.status ?? null;
@@ -208,7 +208,7 @@ export function CatalogsPage() {
     onTerminal: (job) => {
       setActiveJob(job);
       if (job.status === "succeeded" && selectedPresetId) {
-        void loadCandidates(selectedPresetId);
+        void loadTitles(selectedPresetId);
       } else if (job.status === "paused") {
         // Refresh settings so the TMDB key-paused banner appears immediately.
         void refreshSettings();
@@ -364,23 +364,23 @@ export function CatalogsPage() {
     }
   }
 
-  async function handleVeto(candidate: CandidateOut, kind: VetoKind) {
+  async function handleVeto(presetTitle: PresetTitleOut, kind: VetoKind) {
     setVetoStatus({ text: "", kind: "" });
-    const previousVeto = candidate.veto_kind ?? null;
+    const previousVeto = presetTitle.veto_kind ?? null;
     const { data, error, response } = await apiClient.PUT(
       "/api/vetoes/{media_type}/{tmdb_id}",
-      { ...vetoPath(candidate), body: { kind } },
+      { ...vetoPath(presetTitle), body: { kind } },
     );
     if (response.ok && data) {
-      setCandidates((prev) =>
+      setTitles((prev) =>
         prev.map((c) =>
-          sameTitle(c, candidate) ? { ...c, veto_kind: data.kind } : c,
+          sameTitle(c, presetTitle) ? { ...c, veto_kind: data.kind } : c,
         ),
       );
       setLastVeto({
-        media_type: candidate.media_type,
-        tmdb_id: candidate.tmdb_id,
-        name: candidate.name,
+        media_type: presetTitle.media_type,
+        tmdb_id: presetTitle.tmdb_id,
+        name: presetTitle.name,
         kind: data.kind,
         previousVeto,
       });
@@ -403,7 +403,7 @@ export function CatalogsPage() {
         { ...vetoPath(title), body: { kind: previousVeto } },
       );
       if (response.ok && data) {
-        setCandidates((prev) =>
+        setTitles((prev) =>
           prev.map((c) =>
             sameTitle(c, title) ? { ...c, veto_kind: data.kind } : c,
           ),
@@ -423,7 +423,7 @@ export function CatalogsPage() {
       vetoPath(title),
     );
     if (response.ok) {
-      setCandidates((prev) =>
+      setTitles((prev) =>
         prev.map((c) => (sameTitle(c, title) ? { ...c, veto_kind: null } : c)),
       );
       setLastVeto((prev) => (prev && sameTitle(prev, title) ? null : prev));
@@ -646,7 +646,7 @@ export function CatalogsPage() {
       </section>
 
       <section className="card">
-        <div className={styles.candidatesHeader}>
+        <div className={styles.titlesHeader}>
           <h2>
             Preset titles{selectedPreset ? `: ${selectedPreset.name}` : ""}
           </h2>
@@ -748,69 +748,71 @@ export function CatalogsPage() {
           <p className={styles.muted}>
             Select or create a preset to see its titles.
           </p>
-        ) : loadingCandidates ? (
+        ) : loadingTitles ? (
           <p className={styles.muted}>Loading titles...</p>
-        ) : candidates.length === 0 ? (
+        ) : titles.length === 0 ? (
           <p className={styles.muted}>No titles in this preset yet.</p>
         ) : (
-          <div className={styles.candidateGrid}>
-            {candidates.map((candidate) => (
+          <div className={styles.titleGrid}>
+            {titles.map((presetTitle) => (
               <article
-                key={titleKey(candidate)}
-                data-title-key={titleKey(candidate)}
+                key={titleKey(presetTitle)}
+                data-title-key={titleKey(presetTitle)}
                 className={
-                  candidate.veto_kind
-                    ? `${styles.candidateCard} ${styles.candidateVetoed}`
-                    : styles.candidateCard
+                  presetTitle.veto_kind
+                    ? `${styles.titleCard} ${styles.titleVetoed}`
+                    : styles.titleCard
                 }
               >
                 <img
                   className={styles.poster}
-                  src={candidate.poster}
-                  alt={candidate.name}
+                  src={presetTitle.poster}
+                  alt={presetTitle.name}
                 />
-                <div className={styles.candidateBody}>
-                  <div className={styles.candidateTitle}>{candidate.name}</div>
-                  <div className={styles.candidateSub}>
-                    {candidate.year !== null &&
-                      candidate.year !== undefined && (
-                        <span>{candidate.year}</span>
+                <div className={styles.titleBody}>
+                  <div className={styles.titleName}>{presetTitle.name}</div>
+                  <div className={styles.titleSub}>
+                    {presetTitle.year !== null &&
+                      presetTitle.year !== undefined && (
+                        <span>{presetTitle.year}</span>
                       )}
-                    {candidate.rating !== null &&
-                      candidate.rating !== undefined && (
-                        <span>★ {candidate.rating.toFixed(1)}</span>
+                    {presetTitle.rating !== null &&
+                      presetTitle.rating !== undefined && (
+                        <span>★ {presetTitle.rating.toFixed(1)}</span>
                       )}
-                    {candidate.veto_kind && (
+                    {presetTitle.veto_kind && (
                       <span className={`${styles.badge} ${styles.badgeVeto}`}>
-                        {candidate.veto_kind === "seen" ? "Seen" : "Not for me"}
+                        {presetTitle.veto_kind === "seen"
+                          ? "Seen"
+                          : "Not for me"}
                       </span>
                     )}
                   </div>
-                  {(candidate.blurb || candidate.description) && (
-                    <p className={styles.candidateDesc}>
-                      {candidate.blurb || candidate.description}
+                  {(presetTitle.blurb || presetTitle.description) && (
+                    <p className={styles.titleDesc}>
+                      {presetTitle.blurb || presetTitle.description}
                     </p>
                   )}
-                  <div className={styles.candidateActions}>
+                  <div className={styles.titleActions}>
                     <button
                       className="btn"
                       type="button"
-                      onClick={() => void handleVeto(candidate, "seen")}
+                      onClick={() => void handleVeto(presetTitle, "seen")}
                     >
                       Seen
                     </button>
                     <button
                       className="btn"
                       type="button"
-                      onClick={() => void handleVeto(candidate, "not_for_me")}
+                      onClick={() => void handleVeto(presetTitle, "not_for_me")}
                     >
                       Not for me
                     </button>
-                    {candidate.veto_kind && (
+                    {presetTitle.veto_kind && (
                       <button
                         className="btn"
                         type="button"
-                        onClick={() => void handleUndoVeto(candidate)}
+                        onClick={() => void handleUndoVeto(presetTitle)}
                       >
                         Undo
                       </button>

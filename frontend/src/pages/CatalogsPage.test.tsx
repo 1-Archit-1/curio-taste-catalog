@@ -80,7 +80,7 @@ describe("CatalogsPage", () => {
     });
   }
 
-  it("supports slot assignment, preset create/edit/delete, and candidate Seen / Not for me / Undo", async () => {
+  it("supports slot assignment, preset create/edit/delete, and preset title Seen / Not for me / Undo", async () => {
     const user = userEvent.setup();
 
     let presets = [
@@ -155,7 +155,7 @@ describe("CatalogsPage", () => {
       },
     ];
 
-    const candidatesByPreset: Record<
+    const titlesByPreset: Record<
       string,
       Array<{
         media_type: "movie" | "series";
@@ -167,7 +167,7 @@ describe("CatalogsPage", () => {
         description: string | null;
         rating: number | null;
         blurb: string | null;
-        position: number;
+        rank: number;
         watch_status: string | null;
         veto_kind: "seen" | "not_for_me" | null;
       }>
@@ -183,7 +183,7 @@ describe("CatalogsPage", () => {
           description: "A hacker learns the truth.",
           rating: 8.7,
           blurb: "Cyberpunk classic.",
-          position: 1,
+          rank: 1,
           watch_status: null,
           veto_kind: null,
         },
@@ -197,7 +197,7 @@ describe("CatalogsPage", () => {
           description: "Replicants in LA.",
           rating: 8.1,
           blurb: null,
-          position: 2,
+          rank: 2,
           watch_status: null,
           veto_kind: null,
         },
@@ -293,19 +293,19 @@ describe("CatalogsPage", () => {
           updated_at: "2026-11-21T12:10:00Z",
         };
         presets = [...presets, created];
-        candidatesByPreset[created.id] = [];
+        titlesByPreset[created.id] = [];
         return jsonResponse({ status: 201, body: created });
       }
       if (
         pathname.startsWith("/api/presets/") &&
-        pathname.endsWith("/candidates") &&
+        pathname.endsWith("/titles") &&
         method === "GET"
       ) {
         const presetId = pathname.split("/")[3] ?? "";
         return jsonResponse({
           body: {
             preset_id: presetId,
-            candidates: candidatesByPreset[presetId] ?? [],
+            titles: titlesByPreset[presetId] ?? [],
           },
         });
       }
@@ -346,7 +346,7 @@ describe("CatalogsPage", () => {
         const body = await readBody();
         vetoRequests.push({ method, pathname, body });
         const kind = body.kind as "seen" | "not_for_me";
-        for (const list of Object.values(candidatesByPreset)) {
+        for (const list of Object.values(titlesByPreset)) {
           for (const item of list) {
             if (item.media_type === mediaType && item.tmdb_id === tmdbId) {
               item.veto_kind = kind;
@@ -360,7 +360,7 @@ describe("CatalogsPage", () => {
       if (pathname.startsWith("/api/vetoes/") && method === "DELETE") {
         const [mediaType, tmdbId] = vetoTitle(pathname);
         vetoRequests.push({ method, pathname });
-        for (const list of Object.values(candidatesByPreset)) {
+        for (const list of Object.values(titlesByPreset)) {
           for (const item of list) {
             if (item.media_type === mediaType && item.tmdb_id === tmdbId) {
               item.veto_kind = null;
@@ -374,7 +374,7 @@ describe("CatalogsPage", () => {
 
     renderCatalogsApp();
 
-    // Slots & default preset candidates load.
+    // Slots & default preset titles load.
     expect(await screen.findByText("Curio Movies 1")).toBeInTheDocument();
     expect(await screen.findByText("The Matrix")).toBeInTheDocument();
     expect(screen.getByText("Blade Runner")).toBeInTheDocument();
@@ -583,12 +583,9 @@ describe("CatalogsPage", () => {
           },
         });
       }
-      if (
-        pathname === `/api/presets/${presetId}/candidates` &&
-        method === "GET"
-      ) {
+      if (pathname === `/api/presets/${presetId}/titles` && method === "GET") {
         return jsonResponse({
-          body: { preset_id: presetId, candidates: [] },
+          body: { preset_id: presetId, titles: [] },
         });
       }
       if (
@@ -617,7 +614,7 @@ describe("CatalogsPage", () => {
     expect(
       await screen.findByText("Add a TMDB API key in Settings to regenerate."),
     ).toBeInTheDocument();
-    await waitForRequest(`/api/presets/${PRESET_ID}/candidates`);
+    await waitForRequest(`/api/presets/${PRESET_ID}/titles`);
     await waitForRequest(`/api/presets/${PRESET_ID}/jobs/latest`);
   });
 
@@ -633,7 +630,7 @@ describe("CatalogsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "TMDB key paused: TMDB rejected key (401). Replace your TMDB key in Settings to resume.",
     );
-    await waitForRequest(`/api/presets/${PRESET_ID}/candidates`);
+    await waitForRequest(`/api/presets/${PRESET_ID}/titles`);
     await waitForRequest(`/api/presets/${PRESET_ID}/jobs/latest`);
   });
 
@@ -738,7 +735,7 @@ describe("CatalogsPage", () => {
     vi.stubGlobal("EventSource", MockEventSource);
     const user = userEvent.setup();
     const jobId = "44444444-4444-4444-4444-444444444444";
-    let candidateRequests = 0;
+    let titleRequests = 0;
     let settingsRequests = 0;
     let tmdbPausedReason: string | null = null;
 
@@ -815,16 +812,13 @@ describe("CatalogsPage", () => {
           },
         });
       }
-      if (
-        pathname === `/api/presets/${PRESET_ID}/candidates` &&
-        method === "GET"
-      ) {
-        candidateRequests += 1;
+      if (pathname === `/api/presets/${PRESET_ID}/titles` && method === "GET") {
+        titleRequests += 1;
         return jsonResponse({
           body: {
             preset_id: PRESET_ID,
-            candidates:
-              candidateRequests > 1
+            titles:
+              titleRequests > 1
                 ? [
                     {
                       media_type: "movie",
@@ -836,7 +830,7 @@ describe("CatalogsPage", () => {
                       description: "A hacker learns the truth.",
                       rating: 8.7,
                       blurb: null,
-                      position: 1,
+                      rank: 1,
                       watch_status: null,
                       veto_kind: null,
                     },

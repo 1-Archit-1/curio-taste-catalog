@@ -3,10 +3,10 @@
 from curio.cli import build_parser
 from curio.db.models import (
     Base,
-    CatalogCandidate,
+    CatalogPreset,
+    CatalogSlot,
     MediaItem,
-    Preset,
-    Slot,
+    PresetTitle,
     Veto,
     WatchHistory,
 )
@@ -16,9 +16,9 @@ from curio.seed import _DEMO_MOVIES, _DEMO_SERIES
 def test_catalog_models_registered_in_metadata() -> None:
     expected = {
         "media_items",
-        "presets",
-        "slots",
-        "catalog_candidates",
+        "catalog_presets",
+        "catalog_slots",
+        "preset_titles",
         "watch_history",
         "vetoes",
     }
@@ -31,19 +31,19 @@ def test_media_items_is_shared_and_per_user_tables_include_user_id_in_pk() -> No
     assert MediaItem.__table__.c.imdb_id.nullable
     assert MediaItem.__table__.c.imdb_id.unique
 
-    for model in (CatalogCandidate, WatchHistory, Veto):
+    for model in (PresetTitle, WatchHistory, Veto):
         pk_cols = [col.name for col in model.__table__.primary_key]
         assert pk_cols[-2:] == ["media_type", "tmdb_id"], model.__tablename__
 
-    per_user_models = (Preset, Slot, CatalogCandidate, WatchHistory, Veto)
+    per_user_models = (CatalogPreset, CatalogSlot, PresetTitle, WatchHistory, Veto)
     for model in per_user_models:
         pk_cols = [col.name for col in model.__table__.primary_key]
         assert "user_id" in pk_cols, f"{model.__tablename__} missing user_id in PK"
 
 
-def test_catalog_candidates_index_present() -> None:
-    index_names = {idx.name for idx in CatalogCandidate.__table__.indexes}
-    assert "idx_catalog_candidates_preset_pos" in index_names
+def test_preset_titles_index_present() -> None:
+    index_names = {idx.name for idx in PresetTitle.__table__.indexes}
+    assert "idx_preset_titles_preset_rank" in index_names
 
 
 def test_demo_seed_catalog_invariants() -> None:

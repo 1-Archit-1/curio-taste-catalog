@@ -15,7 +15,7 @@ from curio.services import media as media_service
 from curio.settings import Settings
 
 STARTER_SEED_LIMIT = 5
-STARTER_CANDIDATE_LIMIT = 50
+STARTER_TITLE_LIMIT = 50
 # Unexcluded, servable titles to collect per seed: one TMDB page's worth.
 STARTER_PER_SEED_LIMIT = 20
 
@@ -30,7 +30,7 @@ async def run_starter_pipeline(
     run: Run,
     emit_step: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
 ) -> tuple[str, str, dict[str, Any] | None] | None:
-    """Generate initial preset candidates from watch-history seeds via TMDB recommendations."""
+    """Generate initial preset titles from watch-history seeds via TMDB recommendations."""
     del run  # Part of the pipeline runner interface; progress is emitted via `emit_step`.
     if job.preset_id is None:
         raise ValueError("Starter pipeline job requires a preset_id")
@@ -118,17 +118,17 @@ async def run_starter_pipeline(
             item.tmdb_id,
         )
     )
-    top_candidates = filtered[:STARTER_CANDIDATE_LIMIT]
+    top_titles = filtered[:STARTER_TITLE_LIMIT]
 
-    await catalogs_repo.replace_preset_candidates(
+    await catalogs_repo.replace_preset_titles(
         session,
         user_id=job.user_id,
         preset_id=preset.id,
-        items=[(item.media_type, item.tmdb_id) for item in top_candidates],
+        items=[(item.media_type, item.tmdb_id) for item in top_titles],
     )
 
     return (
         "saved",
-        f"Saved {len(top_candidates)} preset titles",
-        {"saved_count": len(top_candidates)},
+        f"Saved {len(top_titles)} preset titles",
+        {"saved_count": len(top_titles)},
     )

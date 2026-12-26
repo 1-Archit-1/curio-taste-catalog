@@ -36,13 +36,13 @@ from curio.api.schemas.auth import (
     UserSummaryResponse,
 )
 from curio.api.schemas.catalogs import (
-    CandidateListResponse,
-    CandidateOut,
     MediaType,
     MessageResponse,
     PresetCreateRequest,
     PresetListResponse,
     PresetOut,
+    PresetTitleListResponse,
+    PresetTitleOut,
     PresetUpdateRequest,
     SlotAssignRequest,
     SlotListResponse,
@@ -332,7 +332,7 @@ async def get_audit_log(
     )
 
 
-def _preset_to_out(preset: catalogs_service.Preset) -> PresetOut:
+def _preset_to_out(preset: catalogs_service.CatalogPreset) -> PresetOut:
     return PresetOut(
         id=preset.id,
         name=preset.name,
@@ -451,14 +451,14 @@ async def delete_preset(
     return MessageResponse(message="Preset deleted.")
 
 
-@router.get("/presets/{preset_id}/candidates")
-async def list_preset_candidates(
+@router.get("/presets/{preset_id}/titles")
+async def list_preset_titles(
     preset_id: UUID,
     request: Request,
     user: CurrentUser,
     session: DbSession,
     settings: AppSettings,
-) -> CandidateListResponse:
+) -> PresetTitleListResponse:
     preset = await catalogs_service.get_preset(
         session,
         user_id=user.id,
@@ -469,16 +469,16 @@ async def list_preset_candidates(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Preset not found.",
         )
-    rows = await catalogs_service.list_preset_candidates(
+    rows = await catalogs_service.list_preset_titles(
         session,
         user_id=user.id,
         preset_id=preset_id,
     )
     base_url = settings.public_base_url or str(request.base_url)
-    return CandidateListResponse(
+    return PresetTitleListResponse(
         preset_id=preset_id,
-        candidates=[
-            CandidateOut(
+        titles=[
+            PresetTitleOut(
                 media_type=c.media_type,
                 tmdb_id=c.tmdb_id,
                 imdb_id=c.imdb_id,
@@ -488,7 +488,7 @@ async def list_preset_candidates(
                 description=c.description,
                 rating=c.rating,
                 blurb=c.blurb,
-                position=c.position,
+                rank=c.rank,
                 watch_status=c.watch_status,
                 veto_kind=c.veto_kind,
             )

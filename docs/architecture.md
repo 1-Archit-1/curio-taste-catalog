@@ -49,18 +49,18 @@ Rules:
 
 ## Names in code
 
-[`GLOSSARY.md`](../GLOSSARY.md) defines the words used in the UI, docs and issues. Some code names predate it:
+[`GLOSSARY.md`](../GLOSSARY.md) defines the words used in the UI, docs, issues and code. Code uses the same terms, with "preset" and "slot" as the short forms:
 
 | Glossary term | In code |
 | --- | --- |
-| Catalog preset ("preset") | `preset` (`presets`, `/api/presets`) |
-| Catalog slot | `slot` (`slots`, `/api/slots`); IDs such as `curio_movie_1` are what addon apps request |
-| Preset titles | `catalog_candidates`, `/api/presets/{id}/candidates` |
-| Rank | `catalog_candidates.position` |
+| Catalog preset ("preset") | `CatalogPreset`, table `catalog_presets`, column `preset_id`, routes `/api/presets` |
+| Catalog slot ("slot") | `CatalogSlot`, table `catalog_slots`, column `slot_id`, routes `/api/slots`; IDs such as `curio_movie_1` are what addon apps request and never change |
+| Preset titles | `PresetTitle`, table `preset_titles`, route `/api/presets/{id}/titles` |
+| Rank | `preset_titles.rank` |
 | My history, Inspiration, Pick list | source roles `self`, `taste`, `pick_list` |
-| Match options | `import_issues.candidate_matches` |
+| Match options | `import_issues.candidate_matches` (not renamed) |
 
-New code should use the glossary terms (for example `pool` for the titles gathered before picking).
+New code uses the glossary terms (for example `pool` for the titles gathered before picking) and never uses "candidates" for a new concept.
 
 ## Data ownership
 

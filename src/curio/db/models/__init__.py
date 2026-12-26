@@ -8,11 +8,11 @@ class Base(DeclarativeBase):
 
 
 from curio.db.models.catalogs import (  # noqa: E402
-    CatalogCandidate,
+    CatalogPreset,
+    CatalogSlot,
     MediaItem,
-    Preset,
+    PresetTitle,
     ServedTitle,
-    Slot,
     Veto,
     WatchHistory,
 )
@@ -35,13 +35,13 @@ from curio.db.models.users import LoginToken, Session, User  # noqa: E402
 
 __all__ = [
     "Base",
-    "CatalogCandidate",
+    "PresetTitle",
     "ImportIssue",
     "Job",
     "KeyDecryptAudit",
     "LoginToken",
     "MediaItem",
-    "Preset",
+    "CatalogPreset",
     "Run",
     "RunEvent",
     "ServedTitle",
@@ -49,7 +49,7 @@ __all__ = [
     "SimklConnection",
     "SimklOAuthState",
     "SimklRevocation",
-    "Slot",
+    "CatalogSlot",
     "Source",
     "SourceItem",
     "SourceUpload",

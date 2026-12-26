@@ -8,16 +8,16 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from curio.db.models.catalogs import Preset, Veto
+from curio.db.models.catalogs import CatalogPreset, Veto
 from curio.repositories import catalogs as catalogs_repo
 from curio.repositories.catalogs import (
     FIXED_SLOTS,
     FIXED_SLOTS_BY_ID,
     UNSET,
     AntiTasteRow,
-    CandidateRow,
     CatalogItemRow,
     ExcludedTitleRow,
+    PresetTitleRow,
     SlotDefinition,
     SlotRow,
     UnsetType,
@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 __all__ = [
     "FIXED_SLOTS",
     "FIXED_SLOTS_BY_ID",
-    "Preset",
+    "CatalogPreset",
     "SlotDefinition",
     "SlotRow",
     "assign_slot",
@@ -41,7 +41,7 @@ __all__ = [
     "get_slot",
     "list_anti_taste",
     "list_excluded_titles",
-    "list_preset_candidates",
+    "list_preset_titles",
     "list_presets",
     "list_slots",
     "parse_skip_extra",
@@ -91,7 +91,7 @@ def resolve_poster_url(poster_url: str | None, *, base_url: str) -> str:
     return f"{base_url.rstrip('/')}/addon-assets/poster-fallback.svg"
 
 
-async def list_presets(session: AsyncSession, *, user_id: UUID) -> list[Preset]:
+async def list_presets(session: AsyncSession, *, user_id: UUID) -> list[CatalogPreset]:
     return await catalogs_repo.list_presets(session, user_id=user_id)
 
 
@@ -100,7 +100,7 @@ async def get_preset(
     *,
     user_id: UUID,
     preset_id: UUID,
-) -> Preset | None:
+) -> CatalogPreset | None:
     return await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
 
 
@@ -112,7 +112,7 @@ async def create_preset(
     media_type: str,
     min_rating: float | None = None,
     criteria: str | None = None,
-) -> Preset:
+) -> CatalogPreset:
     if media_type not in VALID_MEDIA_TYPES:
         raise ValueError(f"invalid media_type '{media_type}'")
     cleaned_name = name.strip()
@@ -136,7 +136,7 @@ async def update_preset(
     name: str | UnsetType = UNSET,
     min_rating: float | None | UnsetType = UNSET,
     criteria: str | None | UnsetType = UNSET,
-) -> Preset | None:
+) -> CatalogPreset | None:
     if not isinstance(name, UnsetType):
         name = name.strip()
         if not name:
@@ -201,13 +201,13 @@ async def assign_slot(
     )
 
 
-async def list_preset_candidates(
+async def list_preset_titles(
     session: AsyncSession,
     *,
     user_id: UUID,
     preset_id: UUID,
-) -> list[CandidateRow]:
-    return await catalogs_repo.list_preset_candidates(
+) -> list[PresetTitleRow]:
+    return await catalogs_repo.list_preset_titles(
         session,
         user_id=user_id,
         preset_id=preset_id,

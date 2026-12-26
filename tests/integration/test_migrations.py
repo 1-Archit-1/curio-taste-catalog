@@ -36,7 +36,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0011"]
+    assert versions == ["0012"]
     assert has_vector is not None
 
 
@@ -376,7 +376,7 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0011"]
+    assert versions == ["0012"]
 
 
 def test_source_priorities_migration_applies_and_downgrades_cleanly(empty_database_url):
@@ -520,6 +520,86 @@ def test_pick_list_role_migration_renames_candidates_and_downgrades_cleanly(empt
     with psycopg.connect(empty_database_url, autocommit=True) as conn:
         assert conn.execute("SELECT role FROM user_sources").fetchone()[0] == "candidates"
         assert conn.execute("SELECT payload->>'role' FROM jobs").fetchone()[0] == "candidates"
+
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
+_CATALOG_NAMES_SQL = """
+    SELECT c.relname, con.conname
+    FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
+    WHERE c.relname = ANY(%(tables)s)
+    UNION ALL
+    SELECT tablename, indexname FROM pg_indexes WHERE tablename = ANY(%(tables)s)
+"""
+
+
+def _catalog_names(conn, tables):
+    return set(conn.execute(_CATALOG_NAMES_SQL, {"tables": tables}).fetchall())
+
+
+def test_catalog_terms_migration_renames_tables_keeps_data_and_downgrades(empty_database_url):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "0011")
+    old_tables = ["presets", "slots", "catalog_candidates"]
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        old_names = _catalog_names(conn, old_tables)
+        user_id = _insert_user(conn)
+        preset_id = conn.execute(
+            "INSERT INTO presets (user_id, name, media_type) VALUES (%s, 'Noir', 'movie') "
+            "RETURNING id",
+            (user_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO slots (user_id, slot_id, media_type, preset_id) "
+            "VALUES (%s, 'curio_movie_1', 'movie', %s)",
+            (user_id, preset_id),
+        )
+        conn.execute("INSERT INTO media_items (media_type, tmdb_id, name) VALUES ('movie', 1, 'A')")
+        conn.execute(
+            "INSERT INTO catalog_candidates (user_id, preset_id, media_type, tmdb_id, position) "
+            "VALUES (%s, %s, 'movie', 1, 7)",
+            (user_id, preset_id),
+        )
+
+    command.upgrade(cfg, "0012")
+    new_tables = ["catalog_presets", "catalog_slots", "preset_titles"]
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        assert _catalog_names(conn, new_tables) == {
+            ("catalog_presets", "catalog_presets_pkey"),
+            ("catalog_presets", "catalog_presets_user_id_fkey"),
+            ("catalog_presets", "catalog_presets_media_type_check"),
+            ("catalog_presets", "catalog_presets_min_rating_check"),
+            ("catalog_slots", "catalog_slots_pkey"),
+            ("catalog_slots", "catalog_slots_user_id_fkey"),
+            ("catalog_slots", "catalog_slots_slot_id_check"),
+            ("catalog_slots", "catalog_slots_media_type_check"),
+            ("catalog_slots", "fk_catalog_slots_user_preset"),
+            ("preset_titles", "preset_titles_pkey"),
+            ("preset_titles", "fk_preset_titles_user_preset"),
+            ("preset_titles", "fk_preset_titles_media_item"),
+            ("preset_titles", "idx_preset_titles_preset_rank"),
+        }
+        assert _catalog_names(conn, old_tables) == set()
+        assert conn.execute(
+            "SELECT p.name, s.slot_id, t.rank FROM catalog_presets p "
+            "JOIN catalog_slots s ON s.preset_id = p.id "
+            "JOIN preset_titles t ON t.preset_id = p.id"
+        ).fetchall() == [("Noir", "curio_movie_1", 7)]
+        # Foreign keys still point at the renamed table.
+        conn.execute("DELETE FROM catalog_presets")
+        assert conn.execute("SELECT count(*) FROM preset_titles").fetchone()[0] == 0
+        assert conn.execute("SELECT preset_id FROM catalog_slots").fetchone()[0] is None
+        conn.execute(
+            "INSERT INTO catalog_presets (user_id, id, name, media_type) "
+            "VALUES (%s, %s, 'Noir', 'movie')",
+            (user_id, preset_id),
+        )
+
+    command.downgrade(cfg, "0011")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        assert _catalog_names(conn, old_tables) == old_names
+        assert conn.execute("SELECT name FROM presets").fetchone()[0] == "Noir"
 
     command.upgrade(cfg, "head")
     command.check(cfg)
