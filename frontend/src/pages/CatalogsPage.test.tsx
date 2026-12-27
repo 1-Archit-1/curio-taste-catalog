@@ -122,7 +122,7 @@ describe("CatalogsPage", () => {
     renderCatalogs(api);
 
     const regenerate = await screen.findByRole("button", {
-      name: "Regenerate",
+      name: "Regenerate titles",
     });
     await waitFor(() => expect(regenerate).toBeEnabled());
     await user.click(regenerate);
@@ -148,7 +148,7 @@ describe("CatalogsPage", () => {
     renderCatalogs(api);
 
     expect(
-      await screen.findByRole("button", { name: "Regenerate" }),
+      await screen.findByRole("button", { name: "Regenerate titles" }),
     ).toBeDisabled();
     expect(
       await screen.findByText(/Add a TMDB key in Settings to regenerate\./),
@@ -162,7 +162,7 @@ describe("CatalogsPage", () => {
     );
     expect(
       await screen.findByText(
-        /Compile this preset's prompt before regenerating\./,
+        /Curio needs to read this preset's prompt first\./,
       ),
     ).toBeInTheDocument();
   });

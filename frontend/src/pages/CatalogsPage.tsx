@@ -40,7 +40,7 @@ function recipeBadge(preset: PresetOut) {
     return <span className="badge badge-err">Prompt failed</span>;
   }
   if (!preset.recipe) {
-    return <span className="badge badge-warn">Not compiled</span>;
+    return <span className="badge badge-warn">Prompt not read</span>;
   }
   return null;
 }
@@ -279,7 +279,7 @@ export function CatalogsPage() {
         ? null
         : selectedPreset.recipe_status === "compiling"
           ? "Curio is still reading this preset's prompt."
-          : "Compile this preset's prompt before regenerating."));
+          : "Curio needs to read this preset's prompt first. Use Read prompt below."));
 
   const slotsFor = (presetId: string) =>
     slots.filter((s) => s.preset_id === presetId).map((s) => s.name);
@@ -444,19 +444,6 @@ export function CatalogsPage() {
               >
                 Delete
               </button>
-              <button
-                className="btn primary"
-                type="button"
-                disabled={
-                  regenerateBlocked !== null ||
-                  isJobActive ||
-                  submittingRegenerate
-                }
-                title={regenerateBlocked ?? undefined}
-                onClick={() => void handleRegenerate()}
-              >
-                {isJobActive ? "Regenerating..." : "Regenerate"}
-              </button>
             </div>
           </div>
 
@@ -470,15 +457,6 @@ export function CatalogsPage() {
             )}
           </blockquote>
 
-          {regenerateBlocked && (
-            <div className="notice" role="status">
-              {regenerateBlocked}{" "}
-              {gate.regenerateBlocked && (
-                <Link to="/settings">Open Settings</Link>
-              )}
-            </div>
-          )}
-
           <RecipePanel
             preset={selectedPreset}
             promptBlocked={gate.promptBlocked}
@@ -486,40 +464,69 @@ export function CatalogsPage() {
             onRefresh={refreshPresets}
           />
 
-          {regenerateError && (
-            <div className="status err">{regenerateError}</div>
-          )}
-
-          {activeJob && (
-            <section className={styles.jobBox} aria-label="Regeneration status">
-              <div className={styles.jobHeader}>
-                <span className={styles.jobTitle}>Latest run</span>
-                <span className={jobBadgeClass(activeJob.status, isJobActive)}>
-                  {activeJob.status}
-                </span>
-              </div>
-              {(activeJob.paused_reason || activeJob.last_error) && (
-                <p className={styles.jobError}>
-                  {activeJob.paused_reason || activeJob.last_error}
-                </p>
-              )}
-              {jobEvents.length > 0 && (
-                <ul className={styles.eventList}>
-                  {jobEvents.map((ev) => (
-                    <li key={ev.id} className={styles.eventItem}>
-                      <span className={styles.eventStep}>{ev.step}</span>
-                      <span>{ev.message}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
-
           <PresetTitles
             presetId={selectedPreset.id}
             reloadKey={titlesReloadKey}
-          />
+            action={
+              <button
+                className="btn primary"
+                type="button"
+                disabled={
+                  regenerateBlocked !== null ||
+                  isJobActive ||
+                  submittingRegenerate
+                }
+                title={regenerateBlocked ?? undefined}
+                onClick={() => void handleRegenerate()}
+              >
+                {isJobActive ? "Regenerating..." : "Regenerate titles"}
+              </button>
+            }
+          >
+            {regenerateBlocked && (
+              <div className="notice" role="status">
+                {regenerateBlocked}{" "}
+                {gate.regenerateBlocked && (
+                  <Link to="/settings">Open Settings</Link>
+                )}
+              </div>
+            )}
+
+            {regenerateError && (
+              <div className="status err">{regenerateError}</div>
+            )}
+
+            {activeJob && (
+              <section
+                className={styles.jobBox}
+                aria-label="Regeneration status"
+              >
+                <div className={styles.jobHeader}>
+                  <span className={styles.jobTitle}>Latest run</span>
+                  <span
+                    className={jobBadgeClass(activeJob.status, isJobActive)}
+                  >
+                    {activeJob.status}
+                  </span>
+                </div>
+                {(activeJob.paused_reason || activeJob.last_error) && (
+                  <p className={styles.jobError}>
+                    {activeJob.paused_reason || activeJob.last_error}
+                  </p>
+                )}
+                {jobEvents.length > 0 && (
+                  <ul className={styles.eventList}>
+                    {jobEvents.map((ev) => (
+                      <li key={ev.id} className={styles.eventItem}>
+                        <span className={styles.eventStep}>{ev.step}</span>
+                        <span>{ev.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </PresetTitles>
         </section>
       )}
 

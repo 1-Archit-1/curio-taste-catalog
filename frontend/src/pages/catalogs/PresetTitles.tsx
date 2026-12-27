@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { apiClient, extractErrorDetail } from "../../api/client";
 import type { components } from "../../api/schema";
 import styles from "./PresetTitles.module.css";
@@ -38,9 +38,18 @@ export interface PresetTitlesProps {
   presetId: string;
   /** Changing it reloads the titles (after a Regenerate finishes). */
   reloadKey: number;
+  /** Shown at the right of the header: the Regenerate button. */
+  action?: ReactNode;
+  /** Shown under the header: notices and the latest run. */
+  children?: ReactNode;
 }
 
-export function PresetTitles({ presetId, reloadKey }: PresetTitlesProps) {
+export function PresetTitles({
+  presetId,
+  reloadKey,
+  action,
+  children,
+}: PresetTitlesProps) {
   const [titles, setTitles] = useState<PresetTitleOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -137,11 +146,20 @@ export function PresetTitles({ presetId, reloadKey }: PresetTitlesProps) {
   return (
     <section aria-label="Preset titles">
       <div className={styles.header}>
-        <h3>Preset titles</h3>
-        {titles.length > 0 && (
-          <span className="muted">{titles.length} titles</span>
-        )}
+        <div className={styles.heading}>
+          <h3>Preset titles</h3>
+          {titles.length > 0 && (
+            <span className="muted">{titles.length} titles</span>
+          )}
+        </div>
+        {action}
       </div>
+      <p className={styles.hint}>
+        What this catalog shows in your addon app. Regenerating picks a fresh
+        set. For now titles follow your taste alone; picking by the prompt is
+        coming next.
+      </p>
+      {children}
 
       {lastVeto && (
         <div className={styles.undoBanner} role="status">

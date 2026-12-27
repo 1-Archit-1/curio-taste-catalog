@@ -128,7 +128,7 @@ export function RecipeEditor({
     >
       <form id={formId} className={styles.form} onSubmit={handleSubmit}>
         <p className="subtitle">
-          Changes here are kept until you recompile the prompt. To add a title,
+          Changes here are kept until the prompt is read again. To add a title,
           keyword or person, edit the prompt instead.
         </p>
 

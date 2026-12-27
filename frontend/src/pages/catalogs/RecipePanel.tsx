@@ -127,7 +127,7 @@ export function RecipePanel({
       if (response.ok && data) {
         onPresetChange(data.preset);
       } else if (response.status !== 401) {
-        setError(extractErrorDetail(apiError, "Could not start the compile."));
+        setError(extractErrorDetail(apiError, "Could not read the prompt."));
       }
     } finally {
       setSaving(false);
@@ -144,7 +144,7 @@ export function RecipePanel({
   ) : preset.recipe ? (
     <span className="badge badge-ok">Ready</span>
   ) : (
-    <span className="badge badge-warn">Not compiled</span>
+    <span className="badge badge-warn">Not read yet</span>
   );
 
   return (
@@ -180,12 +180,16 @@ export function RecipePanel({
               title={promptBlocked ?? undefined}
               onClick={() => void handleCompile()}
             >
-              {preset.recipe ? "Recompile" : "Compile"}
+              {preset.recipe ? "Re-read prompt" : "Read prompt"}
             </button>
           )}
         </div>
       </header>
 
+      <p className={styles.note}>
+        The rules Curio's LLM took from your prompt. Fix them here, or edit the
+        prompt and Curio reads it again.
+      </p>
       {preset.recipe_status === "failed" && preset.recipe_error && (
         <p className={styles.failed} role="alert">
           Couldn't read the prompt: {preset.recipe_error}
@@ -194,7 +198,7 @@ export function RecipePanel({
       )}
       {pausedJob?.paused_reason && (
         <p className={styles.failed} role="alert">
-          Compile paused: {pausedJob.paused_reason}
+          Reading paused: {pausedJob.paused_reason}
         </p>
       )}
       {hasPrompt && promptBlocked && (
@@ -202,7 +206,7 @@ export function RecipePanel({
       )}
       {preset.recipe_edited && hasPrompt && (
         <p className={styles.note}>
-          Your edits stay until you recompile the prompt.
+          Your edits stay until the prompt is read again.
         </p>
       )}
       {error && <p className="status err">{error}</p>}
@@ -222,7 +226,7 @@ export function RecipePanel({
         <p className={styles.note}>
           {compiling
             ? "Curio is reading your prompt. This takes a few seconds."
-            : "This prompt hasn't been compiled yet. Compile it to see how Curio reads it."}
+            : "Curio hasn't read this prompt yet. Use Read prompt to see how it understands it."}
         </p>
       )}
 

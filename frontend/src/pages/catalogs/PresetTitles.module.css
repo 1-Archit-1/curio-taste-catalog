@@ -1,8 +1,21 @@
 .header {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.heading {
+  display: flex;
   align-items: baseline;
   gap: 10px;
-  margin-bottom: 10px;
+}
+
+.hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.84rem;
 }
 
 .header h3 {
@@ -10,7 +23,7 @@
   font-size: 0.95rem;
 }
 
-.header :global(.muted) {
+.heading :global(.muted) {
   font-size: 0.82rem;
 }
 
