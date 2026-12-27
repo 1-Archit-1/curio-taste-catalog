@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.catalogs import CatalogPreset
 from curio.db.models.users import User
+from curio.recipes import HardConstraints, Recipe, SoftPreferences, TmdbEntity
 from curio.repositories import catalogs as catalogs_repo
 from curio.repositories import users as users_repo
 from curio.services import users as users_service
@@ -626,6 +627,25 @@ _DEMO_SERIES: list[dict[str, object]] = [
 ]
 
 
+# Hand-written recipes for the demo prompts, so seeding never needs an LLM.
+_LATE_NIGHT_THRILLERS_RECIPE = Recipe(
+    prompt_type="mood",
+    hard=HardConstraints(required_genres=[TmdbEntity(id=53, name="Thriller")]),
+    soft=SoftPreferences(
+        genres=[TmdbEntity(id=9648, name="Mystery"), TmdbEntity(id=80, name="Crime")],
+        mood_text="atmospheric, taut late-night thrillers and neo-noir mysteries",
+    ),
+)
+_PRESTIGE_SCI_FI_RECIPE = Recipe(
+    prompt_type="mood",
+    hard=HardConstraints(required_genres=[TmdbEntity(id=10765, name="Sci-Fi & Fantasy")]),
+    soft=SoftPreferences(
+        genres=[TmdbEntity(id=18, name="Drama")],
+        mood_text="high-concept, character-driven prestige science fiction",
+    ),
+)
+
+
 async def _ensure_preset(
     session: AsyncSession,
     *,
@@ -633,7 +653,8 @@ async def _ensure_preset(
     name: str,
     media_type: str,
     min_rating: float | None,
-    criteria: str | None,
+    prompt: str,
+    recipe: Recipe,
 ) -> CatalogPreset:
     existing = await catalogs_repo.get_preset_by_name(
         session,
@@ -642,15 +663,27 @@ async def _ensure_preset(
         media_type=media_type,
     )
     if existing is not None:
+        if existing.recipe is None and existing.prompt == prompt:
+            # Seeded before recipes existed.
+            updated = await catalogs_repo.update_preset(
+                session,
+                user_id=user_id,
+                preset_id=existing.id,
+                recipe=recipe.model_dump(mode="json"),
+                recipe_status="ready",
+            )
+            assert updated is not None
+            return updated
         return existing
-
     return await catalogs_repo.create_preset(
         session,
         user_id=user_id,
         name=name,
         media_type=media_type,
         min_rating=min_rating,
-        criteria=criteria,
+        prompt=prompt,
+        recipe=recipe.model_dump(mode="json"),
+        recipe_status="ready",
     )
 
 
@@ -678,7 +711,8 @@ async def seed_demo(session: AsyncSession, *, username: str = "demo") -> DemoSee
         name="Late Night Thrillers",
         media_type="movie",
         min_rating=6.5,
-        criteria="Atmospheric, taut, late-night thrillers and neo-noir mysteries.",
+        prompt="Atmospheric, taut, late-night thrillers and neo-noir mysteries.",
+        recipe=_LATE_NIGHT_THRILLERS_RECIPE,
     )
     series_preset = await _ensure_preset(
         session,
@@ -686,7 +720,8 @@ async def seed_demo(session: AsyncSession, *, username: str = "demo") -> DemoSee
         name="Prestige Sci-Fi",
         media_type="series",
         min_rating=7.0,
-        criteria="High-concept, character-driven prestige science fiction series.",
+        prompt="High-concept, character-driven prestige science fiction series.",
+        recipe=_PRESTIGE_SCI_FI_RECIPE,
     )
 
     slot_rows: list[dict[str, object]] = [

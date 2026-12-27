@@ -1,11 +1,13 @@
 """Catalog, preset, slot, watch-history, and veto models."""
 
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     ARRAY,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -18,9 +20,11 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from curio.db.models import Base
+from curio.recipes import PROMPT_MAX_LENGTH
 
 _MEDIA_TYPE_CHECK = "media_type IN ('movie', 'series')"
 _SLOT_ID_CHECK = (
@@ -103,6 +107,27 @@ class CatalogPreset(Base):
             "min_rating IS NULL OR (min_rating >= 0 AND min_rating <= 10)",
             name="catalog_presets_min_rating_check",
         ),
+        CheckConstraint(
+            f"char_length(prompt) BETWEEN 1 AND {PROMPT_MAX_LENGTH}",
+            name="catalog_presets_prompt_length_check",
+        ),
+        CheckConstraint(
+            "recipe_status IN ('compiling', 'ready', 'failed')",
+            name="catalog_presets_recipe_status_check",
+        ),
+        CheckConstraint(
+            "recipe_status IS DISTINCT FROM 'ready' OR recipe IS NOT NULL",
+            name="catalog_presets_ready_recipe_check",
+        ),
+        # The linked Pick list is one of the user's own subscriptions, so unsubscribing clears it.
+        # The role (`pick_list`) is checked in `services/catalogs.py`; changing a source's role
+        # away from `pick_list` clears the link in `services/sources.py`.
+        ForeignKeyConstraint(
+            ["user_id", "pick_list_source_id"],
+            ["user_sources.user_id", "user_sources.source_id"],
+            ondelete="SET NULL (pick_list_source_id)",
+            name="fk_catalog_presets_pick_list_source",
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(
@@ -118,7 +143,17 @@ class CatalogPreset(Base):
     name: Mapped[str] = mapped_column(Text)
     media_type: Mapped[str] = mapped_column(Text)
     min_rating: Mapped[float | None] = mapped_column(Float, nullable=True)
-    criteria: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # NULL when blank. Non-empty prompts are compiled into `recipe` (ADR 0008).
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The last good recipe (`curio.recipes.Recipe` as JSON). It is kept while a new compile runs or
+    # after one fails. A preset with no recipe can't generate.
+    recipe: Mapped[dict[str, Any] | None] = mapped_column(postgresql.JSONB, nullable=True)
+    # NULL until the prompt is first compiled (a non-empty prompt saved before compiling existed).
+    recipe_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recipe_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # True after a hand edit. Hand edits survive prompt edits until the user recompiles.
+    recipe_edited: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    pick_list_source_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

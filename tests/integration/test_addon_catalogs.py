@@ -655,13 +655,13 @@ async def test_patch_preset_partial_update_preserves_omitted_fields(
             "name": "Original",
             "media_type": "movie",
             "min_rating": 7.5,
-            "criteria": "dark sci-fi",
+            "prompt": "dark sci-fi",
         },
     )
     assert create_resp.status_code == 201
     preset_id = create_resp.json()["id"]
 
-    # Omitting min_rating and criteria preserves their existing values
+    # Omitting min_rating and prompt preserves their existing values
     patch_resp = await client.patch(
         f"/api/presets/{preset_id}",
         json={"name": "Renamed"},
@@ -670,18 +670,18 @@ async def test_patch_preset_partial_update_preserves_omitted_fields(
     body = patch_resp.json()
     assert body["name"] == "Renamed"
     assert body["min_rating"] == 7.5
-    assert body["criteria"] == "dark sci-fi"
+    assert body["prompt"] == "dark sci-fi"
 
     # Explicitly passing null clears nullable fields
     clear_resp = await client.patch(
         f"/api/presets/{preset_id}",
-        json={"min_rating": None, "criteria": None},
+        json={"min_rating": None, "prompt": None},
     )
     assert clear_resp.status_code == 200
     cleared = clear_resp.json()
     assert cleared["name"] == "Renamed"
     assert cleared["min_rating"] is None
-    assert cleared["criteria"] is None
+    assert cleared["prompt"] is None
 
 
 async def test_titles_are_keyed_by_tmdb_and_imdb_is_only_needed_to_serve(

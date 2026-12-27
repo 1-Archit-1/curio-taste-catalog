@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from curio.recipes import PROMPT_MAX_LENGTH, Recipe, RecipeStatus
+
 MediaType = Literal["movie", "series"]
 VetoKind = Literal["seen", "not_for_me"]
 
@@ -25,7 +27,9 @@ class PresetCreateRequest(BaseModel):
     name: str = Field(min_length=1)
     media_type: MediaType
     min_rating: float | None = Field(default=None, ge=0.0, le=10.0)
-    criteria: str | None = None
+    # Blank or omitted: the preset follows the user's taste alone (a ready `taste_led` recipe).
+    prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
+    pick_list_source_id: UUID | None = None
 
     @field_validator("name")
     @classmethod
@@ -40,7 +44,10 @@ class PresetUpdateRequest(BaseModel):
     # allowed while an explicit `null` fails `str` validation with a 422.
     name: str = Field(default=None, min_length=1)  # type: ignore[assignment]
     min_rating: float | None = Field(default=None, ge=0.0, le=10.0)
-    criteria: str | None = None
+    prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
+    pick_list_source_id: UUID | None = None
+    # Required to change the prompt of a hand-edited recipe (`recipe_edited`); otherwise 409.
+    discard_recipe_edits: bool = False
 
     @field_validator("name")
     @classmethod
@@ -53,7 +60,15 @@ class PresetOut(BaseModel):
     name: str
     media_type: MediaType
     min_rating: float | None = None
-    criteria: str | None = None
+    prompt: str | None = None
+    pick_list_source_id: UUID | None = None
+    # The last good recipe ("How Curio read your prompt"). Kept while a compile runs and after one
+    # fails. `null` means the preset can't generate yet.
+    recipe: Recipe | None = None
+    # `null` until a non-empty prompt is first compiled.
+    recipe_status: RecipeStatus | None = None
+    recipe_error: str | None = None
+    recipe_edited: bool = False
     created_at: datetime
     updated_at: datetime
 

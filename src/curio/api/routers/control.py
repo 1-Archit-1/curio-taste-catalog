@@ -97,6 +97,7 @@ from curio.crypto import PublicKeyNotConfiguredError
 from curio.db.models.jobs import Job, Run, RunEvent
 from curio.db.models.sources import ImportIssue
 from curio.db.models.users import User
+from curio.recipes import Recipe, RecipeStatus
 from curio.services import auth as auth_service
 from curio.services import catalogs as catalogs_service
 from curio.services import jobs as jobs_service
@@ -338,7 +339,12 @@ def _preset_to_out(preset: catalogs_service.CatalogPreset) -> PresetOut:
         name=preset.name,
         media_type=cast(MediaType, preset.media_type),
         min_rating=preset.min_rating,
-        criteria=preset.criteria,
+        prompt=preset.prompt,
+        pick_list_source_id=preset.pick_list_source_id,
+        recipe=Recipe.model_validate(preset.recipe) if preset.recipe is not None else None,
+        recipe_status=cast(RecipeStatus | None, preset.recipe_status),
+        recipe_error=preset.recipe_error,
+        recipe_edited=preset.recipe_edited,
         created_at=preset.created_at,
         updated_at=preset.updated_at,
     )
@@ -399,14 +405,20 @@ async def create_preset(
     user: CurrentUser,
     session: DbSession,
 ) -> PresetOut:
-    preset = await catalogs_service.create_preset(
-        session,
-        user_id=user.id,
-        name=payload.name,
-        media_type=payload.media_type,
-        min_rating=payload.min_rating,
-        criteria=payload.criteria,
-    )
+    try:
+        preset = await catalogs_service.create_preset(
+            session,
+            user_id=user.id,
+            name=payload.name,
+            media_type=payload.media_type,
+            min_rating=payload.min_rating,
+            prompt=payload.prompt,
+            pick_list_source_id=payload.pick_list_source_id,
+        )
+    except catalogs_service.InvalidPickListError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     return _preset_to_out(preset)
 
 
@@ -418,11 +430,38 @@ async def update_preset(
     session: DbSession,
 ) -> PresetOut:
     updates = payload.model_dump(exclude_unset=True)
-    preset = await catalogs_service.update_preset(
-        session,
-        user_id=user.id,
-        preset_id=preset_id,
-        **updates,
+    try:
+        preset = await catalogs_service.update_preset(
+            session,
+            user_id=user.id,
+            preset_id=preset_id,
+            **updates,
+        )
+    except catalogs_service.InvalidPickListError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except catalogs_service.RecipeEditsWouldBeLostError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if preset is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Preset not found.",
+        )
+    return _preset_to_out(preset)
+
+
+@router.put("/presets/{preset_id}/recipe")
+async def set_preset_recipe(
+    preset_id: UUID,
+    payload: Recipe,
+    user: CurrentUser,
+    session: DbSession,
+) -> PresetOut:
+    """Replace the preset's recipe with a hand edit. It is ready at once and survives prompt edits
+    until the user recompiles (ADR 0008 §2)."""
+    preset = await catalogs_service.set_recipe(
+        session, user_id=user.id, preset_id=preset_id, recipe=payload
     )
     if preset is None:
         raise HTTPException(

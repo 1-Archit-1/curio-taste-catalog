@@ -10,6 +10,7 @@ import pytest
 from alembic import command
 from sqlalchemy.engine import make_url
 
+from curio.recipes import blank_recipe
 from tests.integration.conftest import ALEMBIC_INI, make_alembic_config
 
 
@@ -36,7 +37,7 @@ def test_migrations_apply_to_empty_database_and_are_idempotent(empty_database_ur
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
         has_vector = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    assert versions == ["0012"]
+    assert versions == ["0013"]
     assert has_vector is not None
 
 
@@ -376,7 +377,7 @@ def test_concurrent_runs_apply_each_migration_once(empty_database_url):
 
     with psycopg.connect(empty_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version_num FROM alembic_version")]
-    assert versions == ["0012"]
+    assert versions == ["0013"]
 
 
 def test_source_priorities_migration_applies_and_downgrades_cleanly(empty_database_url):
@@ -601,5 +602,88 @@ def test_catalog_terms_migration_renames_tables_keeps_data_and_downgrades(empty_
         assert _catalog_names(conn, old_tables) == old_names
         assert conn.execute("SELECT name FROM presets").fetchone()[0] == "Noir"
 
+    command.upgrade(cfg, "head")
+    command.check(cfg)
+
+
+def test_preset_recipes_migration_renames_prompt_backfills_recipes_and_downgrades(
+    empty_database_url,
+):
+    cfg = make_alembic_config(empty_database_url)
+    command.upgrade(cfg, "0012")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        user_id = _insert_user(conn)
+        for name, criteria in (
+            ("Blank", None),
+            ("Spaces", "   "),
+            ("Prompt", " christmas shows "),
+            ("Long", "x" * 400),
+        ):
+            conn.execute(
+                "INSERT INTO catalog_presets (user_id, name, media_type, criteria) "
+                "VALUES (%s, %s, 'movie', %s)",
+                (user_id, name, criteria),
+            )
+        source_id = conn.execute(
+            "INSERT INTO sources (kind, owner_user_id, external_key, label) "
+            "VALUES ('lb_list_csv', %s, 'list', 'List') RETURNING id",
+            (user_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO user_sources (user_id, source_id, role) VALUES (%s, %s, 'pick_list')",
+            (user_id, source_id),
+        )
+    command.upgrade(cfg, "0013")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        rows = {
+            r[0]: r[1:]
+            for r in conn.execute(
+                "SELECT name, prompt, recipe, recipe_status, recipe_edited FROM catalog_presets"
+            )
+        }
+        blank = blank_recipe().model_dump(mode="json")
+        assert rows["Blank"] == (None, blank, "ready", False)
+        assert rows["Spaces"] == (None, blank, "ready", False)
+        assert rows["Prompt"] == ("christmas shows", None, None, False)
+        assert rows["Long"] == ("x" * 300, None, None, False)
+        # The link clears when the user unsubscribes.
+        conn.execute(
+            "UPDATE catalog_presets SET pick_list_source_id = %s WHERE name = 'Prompt'",
+            (source_id,),
+        )
+        conn.execute("DELETE FROM user_sources")
+        assert (
+            conn.execute(
+                "SELECT pick_list_source_id FROM catalog_presets WHERE name = 'Prompt'"
+            ).fetchone()[0]
+            is None
+        )
+        # Only the user's own subscriptions can be linked.
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute("UPDATE catalog_presets SET pick_list_source_id = %s", (source_id,))
+    command.downgrade(cfg, "0012")
+    with psycopg.connect(empty_database_url, autocommit=True) as conn:
+        columns = {
+            r[0]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'catalog_presets'"
+            )
+        }
+        assert "criteria" in columns
+        assert columns.isdisjoint(
+            {
+                "prompt",
+                "recipe",
+                "recipe_status",
+                "recipe_error",
+                "recipe_edited",
+                "pick_list_source_id",
+            }
+        )
+        assert (
+            conn.execute("SELECT criteria FROM catalog_presets WHERE name = 'Prompt'").fetchone()[0]
+            == "christmas shows"
+        )
     command.upgrade(cfg, "head")
     command.check(cfg)

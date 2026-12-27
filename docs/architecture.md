@@ -38,6 +38,7 @@ curio/api/routers  →  curio/services  →  curio/repositories  →  Postgres
 | `clients` | External HTTP (TMDB, Letterboxd RSS, Simkl, LLMs) and the local embedding model | `httpx`; `clients/embeddings.py` also `onnxruntime`, `tokenizers` and `numpy`. Never the DB |
 | `worker` | Long-running jobs | `services` |
 | `db` | Engine, session factory, declarative models, and Alembic migrations | |
+| `recipes` | The recipe schema (ADR 0008) and its rules, such as default pool shares. Pure: no database or HTTP, so every layer may import it | `pydantic` |
 
 Rules:
 - Only `repositories` contain database queries. The exception is Alembic migrations.

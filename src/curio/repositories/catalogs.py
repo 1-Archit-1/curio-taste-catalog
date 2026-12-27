@@ -170,7 +170,10 @@ async def create_preset(
     name: str,
     media_type: str,
     min_rating: float | None = None,
-    criteria: str | None = None,
+    prompt: str | None = None,
+    pick_list_source_id: UUID | None = None,
+    recipe: dict[str, Any] | None = None,
+    recipe_status: str | None = None,
 ) -> CatalogPreset:
     stmt = (
         insert(CatalogPreset)
@@ -179,7 +182,10 @@ async def create_preset(
             name=name,
             media_type=media_type,
             min_rating=min_rating,
-            criteria=criteria,
+            prompt=prompt,
+            pick_list_source_id=pick_list_source_id,
+            recipe=recipe,
+            recipe_status=recipe_status,
         )
         .returning(CatalogPreset)
     )
@@ -193,15 +199,25 @@ async def update_preset(
     preset_id: UUID,
     name: str | UnsetType = UNSET,
     min_rating: float | None | UnsetType = UNSET,
-    criteria: str | None | UnsetType = UNSET,
+    prompt: str | None | UnsetType = UNSET,
+    pick_list_source_id: UUID | None | UnsetType = UNSET,
+    recipe: dict[str, Any] | None | UnsetType = UNSET,
+    recipe_status: str | None | UnsetType = UNSET,
+    recipe_error: str | None | UnsetType = UNSET,
+    recipe_edited: bool | UnsetType = UNSET,
 ) -> CatalogPreset | None:
-    values: dict[str, object] = {"updated_at": func.now()}
-    if not isinstance(name, UnsetType):
-        values["name"] = name
-    if not isinstance(min_rating, UnsetType):
-        values["min_rating"] = min_rating
-    if not isinstance(criteria, UnsetType):
-        values["criteria"] = criteria
+    supplied: dict[str, object] = {
+        "name": name,
+        "min_rating": min_rating,
+        "prompt": prompt,
+        "pick_list_source_id": pick_list_source_id,
+        "recipe": recipe,
+        "recipe_status": recipe_status,
+        "recipe_error": recipe_error,
+        "recipe_edited": recipe_edited,
+    }
+    values = {col: val for col, val in supplied.items() if not isinstance(val, UnsetType)}
+    values["updated_at"] = func.now()
 
     stmt = (
         update(CatalogPreset)
@@ -224,6 +240,23 @@ async def delete_preset(
     )
     result = await session.execute(stmt)
     return (result.rowcount or 0) > 0
+
+
+async def unlink_pick_list_source(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    source_id: UUID,
+) -> None:
+    """Clear `source_id` as the linked Pick list of the user's presets."""
+    await session.execute(
+        update(CatalogPreset)
+        .where(
+            CatalogPreset.user_id == user_id,
+            CatalogPreset.pick_list_source_id == source_id,
+        )
+        .values(pick_list_source_id=None, updated_at=func.now())
+    )
 
 
 async def list_slots(
