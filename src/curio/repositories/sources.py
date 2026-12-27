@@ -688,3 +688,47 @@ async def delete_upload(session: AsyncSession, *, user_id: UUID, upload_id: UUID
     await session.execute(
         delete(SourceUpload).where(SourceUpload.user_id == user_id, SourceUpload.id == upload_id)
     )
+
+
+async def list_role_rated_titles(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    role: str,
+    media_type: str,
+    min_rating: float,
+    limit: int,
+) -> list[int]:
+    """TMDB IDs of `media_type` titles that the user's sources with `role` rated at least
+    `min_rating` (0-10): highest rating first, then most recent."""
+    best = func.max(SourceItem.rating)
+    rows = await session.execute(
+        select(SourceItem.tmdb_id)
+        .join(UserSource, UserSource.source_id == SourceItem.source_id)
+        .where(
+            UserSource.user_id == user_id,
+            UserSource.role == role,
+            SourceItem.media_type == media_type,
+            SourceItem.rating >= min_rating,
+        )
+        .group_by(SourceItem.tmdb_id)
+        .order_by(
+            best.desc(), func.max(SourceItem.watched_at).desc().nullslast(), SourceItem.tmdb_id
+        )
+        .limit(limit)
+    )
+    return list(rows.scalars().all())
+
+
+async def list_source_titles_newest_first(
+    session: AsyncSession, *, source_id: UUID, media_type: str, limit: int
+) -> list[int]:
+    """TMDB IDs of a source's `media_type` titles, most recently added first."""
+    rows = await session.execute(
+        select(SourceItem.tmdb_id)
+        .where(SourceItem.source_id == source_id, SourceItem.media_type == media_type)
+        .group_by(SourceItem.tmdb_id)
+        .order_by(func.max(SourceItem.created_at).desc(), SourceItem.tmdb_id)
+        .limit(limit)
+    )
+    return list(rows.scalars().all())

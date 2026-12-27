@@ -33,8 +33,8 @@ from curio.repositories import keys as keys_repo
 from curio.repositories import simkl as simkl_repo
 from curio.repositories import sources as sources_repo
 from curio.repositories import users as users_repo
+from curio.services import baseline, recipe_compile, simkl_sync
 from curio.services import keys as keys_service
-from curio.services import recipe_compile, simkl_sync, starter
 from curio.services import sources as sources_service
 from curio.services.keys import KeyNotFoundError
 from curio.settings import Settings
@@ -93,6 +93,10 @@ class KeyPausedError(Exception):
         )
 
 
+class RecipeNotReadyError(Exception):
+    """Raised when regenerating a preset whose prompt hasn't been read into a recipe yet."""
+
+
 class PermanentJobError(Exception):
     """Raised by a handler for a failure that retrying cannot fix. The job fails at once.
 
@@ -116,6 +120,7 @@ USER_FACING_ERRORS: tuple[type[Exception], ...] = (
     EmbeddingError,
     LlmError,
     recipe_compile.PromptChangedError,
+    baseline.RecipeChangedError,
 )
 
 
@@ -172,17 +177,19 @@ class JobSpec:
     needs_llm_key: bool = False
 
 
-async def _run_starter_pipeline(ctx: JobContext) -> StepEvent | None:
-    # Resolved at call time so tests can replace `starter.run_starter_pipeline`.
-    return await starter.run_starter_pipeline(
-        ctx.session,
-        session_factory=ctx.session_factory,
-        settings=ctx.settings,
-        rate_limiter=ctx.rate_limiter,
-        job=ctx.job,
-        run=ctx.run,
-        emit_step=ctx.emit_step,
-    )
+async def _run_baseline_pipeline(ctx: JobContext) -> StepEvent | None:
+    # Resolved at call time so tests can replace `baseline.run_baseline_pipeline`.
+    try:
+        return await baseline.run_baseline_pipeline(
+            ctx.session,
+            session_factory=ctx.session_factory,
+            settings=ctx.settings,
+            rate_limiter=ctx.rate_limiter,
+            job=ctx.job,
+            emit_step=ctx.emit_step,
+        )
+    except baseline.BaselineError as exc:
+        raise PermanentJobError(str(exc)) from exc
 
 
 async def _run_lb_import(ctx: JobContext) -> StepEvent | None:
@@ -235,7 +242,7 @@ async def _run_simkl_revoke(ctx: JobContext) -> StepEvent | None:
 async def _run_compile(ctx: JobContext) -> StepEvent | None:
     """Compile the preset's prompt into a recipe (#23). An LLM key failure pauses the job."""
     try:
-        return await recipe_compile.run_compile_job(
+        result = await recipe_compile.run_compile_job(
             ctx.session,
             session_factory=ctx.session_factory,
             settings=ctx.settings,
@@ -252,6 +259,12 @@ async def _run_compile(ctx: JobContext) -> StepEvent | None:
         if isinstance(exc, LlmAuthError | LlmUnavailableError):
             raise
         raise PermanentJobError(str(exc)) from exc
+    # The new recipe commits with `finish_job`, and so does the regenerate that follows it.
+    assert ctx.job.preset_id is not None
+    await regenerate_after_recipe_change(
+        ctx.session, user_id=ctx.job.user_id, preset_id=ctx.job.preset_id
+    )
+    return result
 
 
 # Registry of job kinds. To add one (for example `compile`):
@@ -270,9 +283,9 @@ async def _run_compile(ctx: JobContext) -> StepEvent | None:
 #   4. Enqueue it with `enqueue_job(session, user_id=..., job_kind="<kind>", ...)`.
 JOB_REGISTRY: dict[str, JobSpec] = {
     "regenerate": JobSpec(
-        pipeline="starter",
+        pipeline="baseline",
         required_keys=(KeyType.TMDB,),
-        handler=_run_starter_pipeline,
+        handler=_run_baseline_pipeline,
         success_message="Catalog refreshed.",
     ),
     "compile": JobSpec(
@@ -385,7 +398,12 @@ async def enqueue_regenerate_job(
     preset_id: UUID,
     trigger: str = "manual",
 ) -> Job:
-    """Enqueue a `regenerate` job for a preset."""
+    """Enqueue a `regenerate` job for a preset. A preset with no recipe can't generate."""
+    preset = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
+    if preset is None:
+        raise PresetNotFoundError(f"preset {preset_id} not found")
+    if preset.recipe is None:
+        raise RecipeNotReadyError(baseline.NO_RECIPE_MESSAGE)
     return await enqueue_job(
         session,
         user_id=user_id,
@@ -393,6 +411,22 @@ async def enqueue_regenerate_job(
         preset_id=preset_id,
         trigger=trigger,
     )
+
+
+async def regenerate_after_recipe_change(
+    session: AsyncSession, *, user_id: UUID, preset_id: UUID
+) -> Job | None:
+    """Queue a `preset_edit` regenerate after the preset's recipe changed (compile, hand edit, or
+    a cleared prompt). Skipped, not an error, when one is already active: a queued one reads the
+    new recipe when it starts, and a running one sees the change before it saves and retries with
+    the new recipe (`baseline.RecipeChangedError`). Also skipped when the TMDB key is missing or
+    paused."""
+    try:
+        return await enqueue_regenerate_job(
+            session, user_id=user_id, preset_id=preset_id, trigger="preset_edit"
+        )
+    except (DuplicateJobError, MissingRequiredKeysError, KeyPausedError, RecipeNotReadyError):
+        return None
 
 
 async def enqueue_compile_job(

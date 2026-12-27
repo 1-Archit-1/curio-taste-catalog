@@ -263,6 +263,7 @@ async def collect_unexcluded_titles(
     limit: int,
     excluded_keys: AbstractSet[MediaKey] = frozenset(),
     settings: Settings,
+    accept: Callable[[MediaItem], bool] | None = None,
 ) -> list[MediaItem]:
     """Walk paginated TMDB refs from page 1 until `limit` unexcluded servable items are collected.
 
@@ -270,7 +271,8 @@ async def collect_unexcluded_titles(
     skipped before hydration so we don't spend TMDB detail calls on titles the user already saw
     or vetoed. Each page is hydrated in chunks of the number of items still needed plus
     `HYDRATE_BUFFER`, stopping as soon as `limit` is reached, so the tail of a page is not
-    hydrated when it isn't needed.
+    hydrated when it isn't needed. `accept`, when given, is checked after hydration (for example
+    a recipe's hard constraints); titles it rejects don't count toward `limit`.
     """
     if limit <= 0:
         return []
@@ -293,7 +295,7 @@ async def collect_unexcluded_titles(
             chunk = candidate_refs[position : position + chunk_size]
             position += len(chunk)
             for item in await hydrate_titles(session, client, chunk, settings=settings):
-                if item.imdb_id:
+                if item.imdb_id and (accept is None or accept(item)):
                     collected.append(item)
                     if len(collected) >= limit:
                         return collected
@@ -308,6 +310,7 @@ async def discover_unexcluded_titles(
     limit: int,
     excluded_keys: AbstractSet[MediaKey] = frozenset(),
     settings: Settings,
+    accept: Callable[[MediaItem], bool] | None = None,
     **filters: object,
 ) -> list[MediaItem]:
     """Walk TMDB discover pages until `limit` unexcluded servable titles are collected."""
@@ -318,6 +321,7 @@ async def discover_unexcluded_titles(
         limit=limit,
         excluded_keys=excluded_keys,
         settings=settings,
+        accept=accept,
     )
 
 
@@ -330,6 +334,7 @@ async def recommend_unexcluded_titles(
     limit: int,
     excluded_keys: AbstractSet[MediaKey] = frozenset(),
     settings: Settings,
+    accept: Callable[[MediaItem], bool] | None = None,
 ) -> list[MediaItem]:
     """Walk TMDB recommendation pages until `limit` unexcluded servable titles are collected."""
     return await collect_unexcluded_titles(
@@ -339,6 +344,7 @@ async def recommend_unexcluded_titles(
         limit=limit,
         excluded_keys=excluded_keys,
         settings=settings,
+        accept=accept,
     )
 
 
@@ -351,6 +357,7 @@ async def similar_unexcluded_titles(
     limit: int,
     excluded_keys: AbstractSet[MediaKey] = frozenset(),
     settings: Settings,
+    accept: Callable[[MediaItem], bool] | None = None,
 ) -> list[MediaItem]:
     """Walk TMDB similar-title pages until `limit` unexcluded servable titles are collected."""
     return await collect_unexcluded_titles(
@@ -360,6 +367,7 @@ async def similar_unexcluded_titles(
         limit=limit,
         excluded_keys=excluded_keys,
         settings=settings,
+        accept=accept,
     )
 
 

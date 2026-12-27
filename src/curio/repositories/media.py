@@ -197,3 +197,15 @@ async def set_embedding(
         )
         .values(embedding=embedding, embedding_model=version, updated_at=func.now())
     )
+
+
+async def get_items(session: AsyncSession, keys: Sequence[MediaKey]) -> dict[MediaKey, MediaItem]:
+    """Rows for `keys` (hydrated or not), keyed by `(media_type, tmdb_id)`."""
+    if not keys:
+        return {}
+    rows = await session.scalars(
+        select(MediaItem)
+        .where(tuple_(MediaItem.media_type, MediaItem.tmdb_id).in_(list(keys)))
+        .execution_options(populate_existing=True)
+    )
+    return {(item.media_type, item.tmdb_id): item for item in rows}

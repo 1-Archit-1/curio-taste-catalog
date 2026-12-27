@@ -732,8 +732,8 @@ async def regenerate_preset(
 ) -> JobOut:
     """Queue a background `regenerate` job for the preset.
 
-    Returns 202 once the job is committed. 409 if one is already active or a required key is
-    paused.
+    Returns 202 once the job is committed. 409 if one is already active, a required key is
+    paused, or the preset's prompt hasn't been read into a recipe yet.
     """
     try:
         job = await jobs_service.enqueue_regenerate_job(
@@ -751,7 +751,11 @@ async def regenerate_preset(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
-    except (jobs_service.DuplicateJobError, jobs_service.KeyPausedError) as exc:
+    except (
+        jobs_service.DuplicateJobError,
+        jobs_service.KeyPausedError,
+        jobs_service.RecipeNotReadyError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),

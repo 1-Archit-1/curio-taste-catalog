@@ -156,8 +156,8 @@ export function PresetTitles({
       </div>
       <p className={styles.hint}>
         What this catalog shows in your addon app. Regenerating picks a fresh
-        set. For now titles follow your taste alone; picking by the prompt is
-        coming next.
+        set that fits the prompt and your taste. A narrow prompt can give fewer
+        titles rather than filling up with ones that don&apos;t fit.
       </p>
       {children}
 
