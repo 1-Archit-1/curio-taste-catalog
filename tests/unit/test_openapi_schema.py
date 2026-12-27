@@ -67,6 +67,7 @@ def _iter_property_names(node: Any, components: dict[str, Any], seen: set[str]) 
 ACCEPTED_ROUTES = frozenset(
     {
         ("post", "/api/presets/{preset_id}/regenerate"),
+        ("post", "/api/presets/{preset_id}/compile"),
         ("post", "/api/sources/import-zip"),
         ("post", "/api/simkl/sync"),
     }

@@ -41,6 +41,7 @@ def test_models_register_all_expected_tables():
         "watch_history",
         "vetoes",
         "jobs",
+        "llm_usage",
         "runs",
         "run_events",
         "served_titles",

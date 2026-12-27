@@ -18,6 +18,10 @@ dependencies = [
     "numpy>=2.5.5",
     "onnxruntime>=1.32.0",
     "tokenizers>=1.0.1",
+    "langchain-core>=1.9.7",
+    "langchain-google-genai>=4.6.1",
+    "langchain-openai>=1.8.11",
+    "langchain-anthropic>=1.9.3",
 ]
 
 [project.scripts]

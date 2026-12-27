@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from curio.db.models.catalogs import CatalogPreset, Veto
+from curio.db.models.jobs import Job
 from curio.recipes import Recipe, blank_recipe
 from curio.repositories import catalogs as catalogs_repo
 from curio.repositories import sources as sources_repo
@@ -25,6 +26,7 @@ from curio.repositories.catalogs import (
     SlotRow,
     UnsetType,
 )
+from curio.services import jobs as jobs_service
 
 VALID_MEDIA_TYPES = frozenset({"movie", "series"})
 VALID_VETO_KINDS = frozenset({"seen", "not_for_me"})
@@ -51,6 +53,7 @@ __all__ = [
     "list_slots",
     "parse_skip_extra",
     "query_slot_catalog",
+    "recompile_preset",
     "record_served_titles_best_effort",
     "resolve_poster_url",
     "set_recipe",
@@ -140,8 +143,10 @@ async def create_preset(
     min_rating: float | None = None,
     prompt: str | None = None,
     pick_list_source_id: UUID | None = None,
+    compile_cooldown_seconds: int = 0,
 ) -> CatalogPreset:
-    """Create a preset. A blank prompt gets the ready `taste_led` recipe at once (no LLM)."""
+    """Create a preset. A blank prompt gets the ready `taste_led` recipe at once (no LLM); any
+    other prompt enqueues a `compile` job, which needs the TMDB and LLM keys."""
     if media_type not in VALID_MEDIA_TYPES:
         raise ValueError(f"invalid media_type '{media_type}'")
     cleaned_name = name.strip()
@@ -150,19 +155,28 @@ async def create_preset(
     if pick_list_source_id is not None:
         await _check_pick_list(session, user_id=user_id, source_id=pick_list_source_id)
     prompt = _normalize_prompt(prompt)
-    # TODO(#23 PR 2): a non-empty prompt enqueues `compile` and starts as `compiling`.
     blank = prompt is None
-    return await catalogs_repo.create_preset(
-        session,
-        user_id=user_id,
-        name=cleaned_name,
-        media_type=media_type,
-        min_rating=min_rating,
-        prompt=prompt,
-        pick_list_source_id=pick_list_source_id,
-        recipe=blank_recipe().model_dump(mode="json") if blank else None,
-        recipe_status="ready" if blank else None,
-    )
+    # One savepoint: if the compile can't be queued (missing or paused key), no preset is left.
+    async with session.begin_nested():
+        preset = await catalogs_repo.create_preset(
+            session,
+            user_id=user_id,
+            name=cleaned_name,
+            media_type=media_type,
+            min_rating=min_rating,
+            prompt=prompt,
+            pick_list_source_id=pick_list_source_id,
+            recipe=blank_recipe().model_dump(mode="json") if blank else None,
+            recipe_status="ready" if blank else "compiling",
+        )
+        if not blank:
+            await jobs_service.enqueue_compile_job(
+                session,
+                user_id=user_id,
+                preset_id=preset.id,
+                cooldown_seconds=compile_cooldown_seconds,
+            )
+    return preset
 
 
 async def update_preset(
@@ -175,12 +189,14 @@ async def update_preset(
     prompt: str | None | UnsetType = UNSET,
     pick_list_source_id: UUID | None | UnsetType = UNSET,
     discard_recipe_edits: bool = False,
+    compile_cooldown_seconds: int = 0,
 ) -> CatalogPreset | None:
     """Partially update a preset.
 
     Changing the prompt of a hand-edited recipe raises `RecipeEditsWouldBeLostError` unless
     `discard_recipe_edits` is set (ADR 0008 §2). Clearing the prompt replaces the recipe with the
-    blank `taste_led` one.
+    blank `taste_led` one. Any other new prompt enqueues a `compile`; the previous recipe, and any
+    hand edits, stay until that compile succeeds.
     """
     if not isinstance(name, UnsetType):
         name = name.strip()
@@ -192,6 +208,7 @@ async def update_preset(
     recipe_status: str | None | UnsetType = UNSET
     recipe_error: str | None | UnsetType = UNSET
     recipe_edited: bool | UnsetType = UNSET
+    compile_needed = False
     if not isinstance(prompt, UnsetType):
         prompt = _normalize_prompt(prompt)
         current = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
@@ -206,21 +223,75 @@ async def update_preset(
             if prompt is None:
                 recipe = blank_recipe().model_dump(mode="json")
                 recipe_status, recipe_error, recipe_edited = "ready", None, False
-            # TODO(#23 PR 2): a non-empty prompt enqueues `compile` and sets `compiling`. The
-            # previous recipe, and any hand edits, stay until that compile succeeds.
-    return await catalogs_repo.update_preset(
-        session,
-        user_id=user_id,
-        preset_id=preset_id,
-        name=name,
-        min_rating=min_rating,
-        prompt=prompt,
-        pick_list_source_id=pick_list_source_id,
-        recipe=recipe,
-        recipe_status=recipe_status,
-        recipe_error=recipe_error,
-        recipe_edited=recipe_edited,
-    )
+            else:
+                recipe_status, recipe_error, compile_needed = "compiling", None, True
+    # One savepoint: if the compile can't be queued, the prompt edit isn't saved either.
+    async with session.begin_nested():
+        updated = await catalogs_repo.update_preset(
+            session,
+            user_id=user_id,
+            preset_id=preset_id,
+            name=name,
+            min_rating=min_rating,
+            prompt=prompt,
+            pick_list_source_id=pick_list_source_id,
+            recipe=recipe,
+            recipe_status=recipe_status,
+            recipe_error=recipe_error,
+            recipe_edited=recipe_edited,
+        )
+        if updated is not None and compile_needed:
+            await jobs_service.enqueue_compile_job(
+                session,
+                user_id=user_id,
+                preset_id=preset_id,
+                cooldown_seconds=compile_cooldown_seconds,
+            )
+    return updated
+
+
+async def recompile_preset(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    compile_cooldown_seconds: int = 0,
+) -> tuple[CatalogPreset, Job | None] | None:
+    """Recompile the prompt on the user's request. The new recipe replaces any hand edits.
+
+    A blank prompt gets the blank recipe at once and no job. `None` if the preset doesn't exist.
+    """
+    preset = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
+    if preset is None:
+        return None
+    if preset.prompt is None:
+        updated = await catalogs_repo.update_preset(
+            session,
+            user_id=user_id,
+            preset_id=preset_id,
+            recipe=blank_recipe().model_dump(mode="json"),
+            recipe_status="ready",
+            recipe_error=None,
+            recipe_edited=False,
+        )
+        assert updated is not None
+        return updated, None
+    async with session.begin_nested():
+        updated = await catalogs_repo.update_preset(
+            session,
+            user_id=user_id,
+            preset_id=preset_id,
+            recipe_status="compiling",
+            recipe_error=None,
+        )
+        assert updated is not None
+        job = await jobs_service.enqueue_compile_job(
+            session,
+            user_id=user_id,
+            preset_id=preset_id,
+            cooldown_seconds=compile_cooldown_seconds,
+        )
+    return updated, job
 
 
 async def set_recipe(
@@ -231,7 +302,9 @@ async def set_recipe(
     recipe: Recipe,
 ) -> CatalogPreset | None:
     """Store a hand-edited recipe. It is ready at once and survives prompt edits until the user
-    recompiles (ADR 0008 §2)."""
+    recompiles (ADR 0008 §2), so an active compile is cancelled rather than let it overwrite the
+    edit."""
+    await jobs_service.cancel_compile(session, user_id=user_id, preset_id=preset_id)
     return await catalogs_repo.update_preset(
         session,
         user_id=user_id,

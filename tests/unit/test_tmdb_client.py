@@ -8,7 +8,9 @@ import pytest
 
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import (
-    BASE_URL,
+    DEFAULT_BASE_URL as BASE_URL,
+)
+from curio.clients.tmdb import (
     MAX_RETRY_AFTER_SECONDS,
     TmdbAuthError,
     TmdbClient,
@@ -493,11 +495,10 @@ async def test_real_http_logs_contain_no_key(monkeypatch, caplog):
 
     server = await asyncio.start_server(handle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    monkeypatch.setattr("curio.clients.tmdb.BASE_URL", f"http://127.0.0.1:{port}/3")
     caplog.set_level(logging.DEBUG)
     try:
         for key in (V3_KEY, V4_TOKEN):
-            async with make_client(key) as client:
+            async with make_client(key, base_url=f"http://127.0.0.1:{port}/3") as client:
                 assert (await client.hydrate("movie", 603)).tmdb_id == 603
     finally:
         server.close()
@@ -627,3 +628,13 @@ async def test_empty_genre_list_is_not_cached(respx_mock):
         assert await client.genres("movie") == fixture_genres("genres_movie.json")
         await client.genres("movie")
     assert route.call_count == 2
+
+
+async def test_base_url_is_configurable(respx_mock):
+    route = respx_mock.get("https://tmdb-proxy.example/3/genre/movie/list").mock(
+        return_value=httpx.Response(200, json=fixture("genres_movie.json"))
+    )
+    clear_genre_cache()
+    async with make_client(base_url="https://tmdb-proxy.example/3/") as client:
+        assert await client.genres("movie")
+    assert route.called

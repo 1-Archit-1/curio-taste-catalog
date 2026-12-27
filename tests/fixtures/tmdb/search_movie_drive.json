@@ -1,0 +1,131 @@
+{
+  "page": 1,
+  "results": [
+    {
+      "adult": false,
+      "backdrop_path": "/x1FztHH0DHLVxBZxOS6jsc9kE4f.jpg",
+      "genre_ids": [
+        35,
+        53
+      ],
+      "id": 1756943,
+      "original_language": "tl",
+      "original_title": "Sex Drive",
+      "overview": "Sheltered Sasha joins her uninhibited best friend Kelly on a getaway, but rescuing an amnesiac man turns their sexy escape into a deadly game of truth and deception.",
+      "popularity": 25.6403,
+      "poster_path": "/5fPMOvgKCDmvJHL3zbeldOiTwDr.jpg",
+      "release_date": "2026-08-28",
+      "softcore": false,
+      "title": "Sex Drive",
+      "video": false,
+      "vote_average": 6.667,
+      "vote_count": 3
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/iymDDg4upZWgpbSeiE1JCjsSPBs.jpg",
+      "genre_ids": [
+        18,
+        53,
+        80
+      ],
+      "id": 64690,
+      "original_language": "en",
+      "original_title": "Drive",
+      "overview": "A skilled Hollywood stuntman moonlights as a getaway driver for criminals while maintaining an icy exterior. He gradually warms up to his neighbor Irene and her young son, Benicio. When Irene's husband is released from prison, he enlists the stuntman's help in a million-dollar heist that goes horribly wrong, putting their lives in danger.",
+      "popularity": 14.9815,
+      "poster_path": "/602vevIURmpDfzbnv5Ubi6wIkQm.jpg",
+      "release_date": "2011-09-15",
+      "softcore": false,
+      "title": "Drive",
+      "video": false,
+      "vote_average": 7.583,
+      "vote_count": 14419
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/kxgrGGbifN60x5BopH4wk7T4Twe.jpg",
+      "genre_ids": [
+        53,
+        18,
+        9648
+      ],
+      "id": 1018,
+      "original_language": "en",
+      "original_title": "Mulholland Drive",
+      "overview": "Blonde Betty Elms has only just arrived in Hollywood to become a movie star when she meets an enigmatic brunette with amnesia. Meanwhile, as the two set off to solve the second woman's identity, filmmaker Adam Kesher runs into ominous trouble while casting his latest project.",
+      "popularity": 12.514,
+      "poster_path": "/x7A59t6ySylr1L7aubOQEA480vM.jpg",
+      "release_date": "2001-06-06",
+      "softcore": false,
+      "title": "Mulholland Drive",
+      "video": false,
+      "vote_average": 7.805,
+      "vote_count": 7575
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/hbz4aeVsjnKb2HRoFbbr46Egh8y.jpg",
+      "genre_ids": [
+        10749,
+        53
+      ],
+      "id": 1596275,
+      "original_language": "de",
+      "original_title": "Drive – The Pretenders",
+      "overview": "A young mechanic fakes an engagement with racing's most scandalous star — officially for his reputation, secretly for her own shot behind the wheel. But soon the lie threatens to destroy everything — including what's already become so much more than just a deal.",
+      "popularity": 10.4222,
+      "poster_path": "/s9syckECnUYhKePQ1A0DC0mFVZ9.jpg",
+      "release_date": "2026-10-27",
+      "softcore": false,
+      "title": "Drive - The Pretenders",
+      "video": false,
+      "vote_average": 7.488,
+      "vote_count": 211
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/csljXcumBnpmrLCXtlrjrspEnIM.jpg",
+      "genre_ids": [
+        35,
+        12,
+        10749
+      ],
+      "id": 13523,
+      "original_language": "en",
+      "original_title": "Sex Drive",
+      "overview": "A high school senior drives cross-country with his best friends to hook up with a babe he met online.",
+      "popularity": 4.122,
+      "poster_path": "/aO4swvDjqW635lesjYbytrEhBsn.jpg",
+      "release_date": "2008-10-16",
+      "softcore": false,
+      "title": "Sex Drive",
+      "video": false,
+      "vote_average": 6.402,
+      "vote_count": 1569
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/6QKDBQRFHe6aG7QflvG5NQV1zr3.jpg",
+      "genre_ids": [
+        35,
+        10749,
+        14
+      ],
+      "id": 1489187,
+      "original_language": "ru",
+      "original_title": "Сводишь с ума",
+      "overview": "Alisa moves into a spacious apartment in St. Petersburg, where the mirror starts to malfunction, showing the young lodger a parallel reality of the same apartment. Only it is not Alisa who lives in this parallel reality, but the party animal Ivan. Will the young people be able to recognize true love and will they be able to unite their worlds in order to meet in reality and simply touch each other?",
+      "popularity": 10.2254,
+      "poster_path": "/uk20xvDxx36RAOnYCy86yiUGFP8.jpg",
+      "release_date": "2025-10-09",
+      "softcore": false,
+      "title": "You Drive Me Crazy",
+      "video": false,
+      "vote_average": 7.623,
+      "vote_count": 61
+    }
+  ],
+  "total_pages": 58,
+  "total_results": 1159
+}

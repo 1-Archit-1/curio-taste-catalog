@@ -18,16 +18,19 @@ from curio.clients.providers import (
     LLM_PROVIDERS,
     KeyType,
     KeyValidationResult,
+    ProviderEndpoints,
     validate_provider_key,
 )
 from curio.crypto import KeyDecryptor, KeyEncryptor, mask_last4
 from curio.db.models.keys import KeyDecryptAudit
+from curio.repositories import catalogs as catalogs_repo
 from curio.repositories import jobs as jobs_repo
 from curio.repositories import keys as keys_repo
 from curio.repositories import simkl as simkl_repo
 from curio.repositories import sources as sources_repo
 from curio.repositories import users as users_repo
 from curio.repositories.keys import ApiKeyMetadataRow
+from curio.settings import Settings
 
 
 class KeyValidationFailedError(ValueError):
@@ -48,9 +51,44 @@ class ResolvedLlmKey:
     api_key: str
 
 
-async def test_api_key(key_type: KeyType, api_key: str) -> KeyValidationResult:
-    """Validate an API key against its provider without storing it."""
-    return await validate_provider_key(key_type, api_key)
+def provider_endpoints(settings: Settings | None = None) -> ProviderEndpoints:
+    """TMDB and LLM provider base URLs from `settings`, or the `Settings` defaults."""
+    if settings is None:
+        fields = Settings.model_fields
+        return ProviderEndpoints(
+            tmdb=fields["tmdb_api_base_url"].default,
+            gemini=fields["gemini_api_base_url"].default,
+            openai=fields["openai_api_base_url"].default,
+            anthropic=fields["anthropic_api_base_url"].default,
+            openrouter=fields["openrouter_api_base_url"].default,
+        )
+    return ProviderEndpoints(
+        tmdb=settings.tmdb_api_base_url,
+        gemini=settings.gemini_api_base_url,
+        openai=settings.openai_api_base_url,
+        anthropic=settings.anthropic_api_base_url,
+        openrouter=settings.openrouter_api_base_url,
+    )
+
+
+@dataclass(frozen=True)
+class SavedApiKey:
+    row: ApiKeyMetadataRow
+    validation: KeyValidationResult
+
+
+async def test_api_key(
+    key_type: KeyType,
+    api_key: str,
+    *,
+    endpoints: ProviderEndpoints | None = None,
+    model: str | None = None,
+) -> KeyValidationResult:
+    """Validate an API key against its provider without storing it. For an LLM key, `model` is
+    checked too (`KeyValidationResult.model_available`)."""
+    return await validate_provider_key(
+        key_type, api_key, endpoints=endpoints or provider_endpoints(), model=model
+    )
 
 
 async def set_user_api_key(
@@ -60,11 +98,17 @@ async def set_user_api_key(
     key_type: KeyType,
     api_key: str,
     public_key: str | None,
-) -> ApiKeyMetadataRow:
-    """Test an API key against the provider, then encrypt and store it."""
+    endpoints: ProviderEndpoints | None = None,
+    model: str | None = None,
+) -> SavedApiKey:
+    """Test an API key against the provider, then encrypt and store it.
+
+    A model that isn't available to an otherwise valid LLM key doesn't stop the save; the result
+    says so, so the user can pick another model.
+    """
     encryptor = KeyEncryptor(public_key or "")
 
-    validation = await validate_provider_key(key_type, api_key)
+    validation = await test_api_key(key_type, api_key, endpoints=endpoints, model=model)
     if not validation.ok:
         raise KeyValidationFailedError(validation.detail)
 
@@ -80,7 +124,7 @@ async def set_user_api_key(
         last4=last4,
     )
     await resume_key_and_jobs(session, user_id=user_id, key_type=key_type)
-    return row
+    return SavedApiKey(row=row, validation=validation)
 
 
 async def list_user_key_metadata(
@@ -121,6 +165,13 @@ async def delete_user_api_key(
                     pass
                 else:
                     await sources_repo.delete_upload(session, user_id=user_id, upload_id=upload_id)
+            if job.job_kind == "compile" and job.preset_id is not None:
+                await catalogs_repo.fail_compiling_recipe(
+                    session,
+                    user_id=user_id,
+                    preset_id=job.preset_id,
+                    error=f"Compile cancelled: the {key_type.value} key was removed.",
+                )
             await jobs_repo.notify_job_event(
                 session, job_id=job.id, event_id=None, status="cancelled"
             )

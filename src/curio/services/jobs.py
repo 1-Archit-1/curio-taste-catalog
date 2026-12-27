@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from curio.clients.embeddings import EmbeddingError
 from curio.clients.letterboxd import LetterboxdError
-from curio.clients.providers import KeyType
+from curio.clients.llm import LlmAuthError, LlmError, LlmUnavailableError
+from curio.clients.providers import LLM_PROVIDERS, KeyType
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.simkl import SimklAuthError, SimklError
 from curio.clients.tmdb import TmdbAuthError, TmdbError
@@ -31,8 +32,9 @@ from curio.repositories import jobs as jobs_repo
 from curio.repositories import keys as keys_repo
 from curio.repositories import simkl as simkl_repo
 from curio.repositories import sources as sources_repo
+from curio.repositories import users as users_repo
 from curio.services import keys as keys_service
-from curio.services import simkl_sync, starter
+from curio.services import recipe_compile, simkl_sync, starter
 from curio.services import sources as sources_service
 from curio.services.keys import KeyNotFoundError
 from curio.settings import Settings
@@ -112,6 +114,8 @@ USER_FACING_ERRORS: tuple[type[Exception], ...] = (
     PermanentJobError,
     SimklError,
     EmbeddingError,
+    LlmError,
+    recipe_compile.PromptChangedError,
 )
 
 
@@ -130,6 +134,8 @@ def key_type_for_exception(exc: BaseException) -> KeyType | None:
         return KeyType.TMDB
     if isinstance(exc, SimklAuthError):
         return KeyType.SIMKL
+    if isinstance(exc, LlmAuthError):
+        return exc.key_type
     return None
 
 
@@ -161,6 +167,9 @@ class JobSpec:
     success_message: str
     on_failure: Callable[[AsyncSession, Job, BaseException], Awaitable[None]] | None = None
     on_terminal_failure: Callable[[AsyncSession, Job], Awaitable[None]] | None = None
+    # Also needs the key of the user's LLM provider, resolved when the job is enqueued and
+    # stored in `jobs.required_keys` so a later provider change can't redirect the job.
+    needs_llm_key: bool = False
 
 
 async def _run_starter_pipeline(ctx: JobContext) -> StepEvent | None:
@@ -223,6 +232,28 @@ async def _run_simkl_revoke(ctx: JobContext) -> StepEvent | None:
         raise
 
 
+async def _run_compile(ctx: JobContext) -> StepEvent | None:
+    """Compile the preset's prompt into a recipe (#23). An LLM key failure pauses the job."""
+    try:
+        return await recipe_compile.run_compile_job(
+            ctx.session,
+            session_factory=ctx.session_factory,
+            settings=ctx.settings,
+            rate_limiter=ctx.rate_limiter,
+            job=ctx.job,
+            run=ctx.run,
+            emit_step=ctx.emit_step,
+        )
+    except recipe_compile.CompileError as exc:
+        raise PermanentJobError(str(exc)) from exc
+    except LlmError as exc:
+        # A rejected key pauses and a busy provider retries; anything else (unknown model,
+        # unreadable answer) won't be fixed by retrying.
+        if isinstance(exc, LlmAuthError | LlmUnavailableError):
+            raise
+        raise PermanentJobError(str(exc)) from exc
+
+
 # Registry of job kinds. To add one (for example `compile`):
 #   1. Write `async def handler(ctx: JobContext) -> StepEvent | None`. Use `ctx.session` for
 #      database work and leave per-user writes uncommitted so `_execute_job` commits them
@@ -243,6 +274,14 @@ JOB_REGISTRY: dict[str, JobSpec] = {
         required_keys=(KeyType.TMDB,),
         handler=_run_starter_pipeline,
         success_message="Catalog refreshed.",
+    ),
+    "compile": JobSpec(
+        pipeline="compile",
+        required_keys=(KeyType.TMDB,),
+        needs_llm_key=True,
+        handler=_run_compile,
+        success_message="Prompt compiled.",
+        on_terminal_failure=recipe_compile.mark_compile_failed,
     ),
     "lb_import": JobSpec(
         pipeline="lb_import",
@@ -281,6 +320,7 @@ async def enqueue_job(
     preset_id: UUID | None = None,
     trigger: str = "manual",
     payload: dict[str, Any] | None = None,
+    run_at: datetime | None = None,
 ) -> Job:
     """Validate the job's preset and required keys, then enqueue it."""
     spec = JOB_REGISTRY.get(job_kind)
@@ -291,6 +331,11 @@ async def enqueue_job(
         if preset is None:
             raise PresetNotFoundError(f"preset {preset_id} not found")
     required_keys = [key.value for key in spec.required_keys]
+    if spec.needs_llm_key:
+        user = await users_repo.get_user_by_id(session, user_id=user_id)
+        if user is None or user.llm_provider not in LLM_PROVIDERS:
+            raise MissingRequiredKeysError(["llm"])
+        required_keys.append(user.llm_provider)
     # key type -> why it is paused (None when it is usable); absent when the user has none.
     available: dict[str, str | None] = {
         row.key_type: row.paused_reason
@@ -320,6 +365,7 @@ async def enqueue_job(
             trigger=trigger,
             required_keys=required_keys,
             payload=payload,
+            run_at=run_at,
         )
     except IntegrityError as exc:
         violated = _violated_constraint(exc)
@@ -347,6 +393,59 @@ async def enqueue_regenerate_job(
         preset_id=preset_id,
         trigger=trigger,
     )
+
+
+async def enqueue_compile_job(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    cooldown_seconds: int,
+    trigger: str = "manual",
+) -> Job:
+    """Make sure a `compile` job will read the preset's current prompt.
+
+    An active compile is reused: it reads the prompt when it starts, and one that is already
+    running retries if the prompt changes under it. A new compile starts no sooner than
+    `cooldown_seconds` after the previous one was queued, so quick edits share one LLM call.
+    """
+    active = await jobs_repo.get_active_preset_job(
+        session, user_id=user_id, preset_id=preset_id, job_kind="compile"
+    )
+    if active is not None:
+        return active
+    previous = await jobs_repo.get_latest_preset_job(
+        session, user_id=user_id, preset_id=preset_id, job_kind="compile"
+    )
+    run_at = None
+    if previous is not None:
+        ready_at = previous.created_at + timedelta(seconds=cooldown_seconds)
+        run_at = ready_at if ready_at > datetime.now(UTC) else None
+    try:
+        return await enqueue_job(
+            session,
+            user_id=user_id,
+            job_kind="compile",
+            preset_id=preset_id,
+            trigger=trigger,
+            run_at=run_at,
+        )
+    except DuplicateJobError:
+        # Another request enqueued one at the same moment.
+        active = await jobs_repo.get_active_preset_job(
+            session, user_id=user_id, preset_id=preset_id, job_kind="compile"
+        )
+        if active is None:
+            raise
+        return active
+
+
+async def cancel_compile(session: AsyncSession, *, user_id: UUID, preset_id: UUID) -> None:
+    """Cancel the preset's active compile, if any, and tell its SSE listeners."""
+    for job_id in await jobs_repo.cancel_active_preset_jobs(
+        session, user_id=user_id, preset_id=preset_id, job_kind="compile"
+    ):
+        await jobs_repo.notify_job_event(session, job_id=job_id, event_id=None, status="cancelled")
 
 
 async def enqueue_lb_import_job(
@@ -417,11 +516,14 @@ async def get_latest_preset_job_status(
     *,
     user_id: UUID,
     preset_id: UUID,
+    job_kind: str | None = None,
 ) -> tuple[Job | None, Run | None, list[RunEvent]]:
     preset = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
     if preset is None:
         raise PresetNotFoundError(f"preset {preset_id} not found")
-    job = await jobs_repo.get_latest_preset_job(session, user_id=user_id, preset_id=preset_id)
+    job = await jobs_repo.get_latest_preset_job(
+        session, user_id=user_id, preset_id=preset_id, job_kind=job_kind
+    )
     if job is None:
         return None, None, []
     run = await jobs_repo.get_run_for_job(session, user_id=user_id, job_id=job.id)

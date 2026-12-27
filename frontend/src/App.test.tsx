@@ -30,6 +30,13 @@ function makeSettings(overrides: Record<string, unknown> = {}) {
     addon_manifest_url: "http://localhost:8000/tok123/manifest.json",
     llm_provider: "gemini",
     supported_llm_providers: ["gemini", "openai", "anthropic", "openrouter"],
+    llm_model: null,
+    llm_default_models: {
+      gemini: "gemini-3.5-flash-lite",
+      openai: "gpt-6-luna",
+      anthropic: "claude-haiku-5-5",
+      openrouter: "google/gemini-3.5-flash-lite",
+    },
     monthly_token_budget: 250000,
     jobs_paused_reason: null,
     keys: {
@@ -143,6 +150,7 @@ describe("Curio Control Plane SPA", () => {
   it("renders Settings parity: notice, providers, safe last4, manifest rotate, prefs, keys, and audit", async () => {
     const user = userEvent.setup();
     let currentSettings = makeSettings();
+    const patchBodies: unknown[] = [];
     const auditEntries = [
       {
         id: 1,
@@ -186,10 +194,13 @@ describe("Curio Control Plane SPA", () => {
         const body = JSON.parse(raw) as {
           llm_provider: string;
           monthly_token_budget: number | null;
+          llm_model: string | null;
         };
+        patchBodies.push(body);
         currentSettings = makeSettings({
           llm_provider: body.llm_provider,
           monthly_token_budget: body.monthly_token_budget,
+          llm_model: body.llm_model,
         });
         return jsonResponse({ body: currentSettings });
       }
@@ -273,11 +284,14 @@ describe("Curio Control Plane SPA", () => {
       );
     });
 
-    // Update LLM provider & monthly budget.
+    // Update LLM provider, model & monthly budget. The model field shows the default.
     await user.selectOptions(
       screen.getByLabelText("Active LLM provider"),
       "openai",
     );
+    const modelInput = screen.getByLabelText("Model (optional)");
+    expect(modelInput).toHaveAttribute("placeholder", "gpt-6-luna");
+    await user.type(modelInput, "gpt-6.2-sol");
     const budgetInput = screen.getByLabelText(
       "Monthly token budget (optional)",
     );
@@ -285,6 +299,22 @@ describe("Curio Control Plane SPA", () => {
     await user.type(budgetInput, "500000");
     await user.click(screen.getByRole("button", { name: "Save Preferences" }));
     expect(await screen.findByText("Preferences saved.")).toBeInTheDocument();
+    expect(patchBodies.at(-1)).toEqual({
+      llm_provider: "openai",
+      monthly_token_budget: 500000,
+      llm_model: "gpt-6.2-sol",
+    });
+    // Switching provider clears the model, so it can't be sent to the wrong provider.
+    await user.selectOptions(
+      screen.getByLabelText("Active LLM provider"),
+      "anthropic",
+    );
+    expect(modelInput).toHaveValue("");
+    expect(modelInput).toHaveAttribute("placeholder", "claude-haiku-5-5");
+    await user.selectOptions(
+      screen.getByLabelText("Active LLM provider"),
+      "openai",
+    );
 
     // Test & Save OpenAI key.
     const openaiRow = screen

@@ -67,6 +67,7 @@ async def update_user_settings(
     *,
     user_id: UUID,
     llm_provider: str,
+    llm_model: str | None,
     monthly_token_budget: int | None,
 ) -> User | None:
     stmt = (
@@ -74,6 +75,7 @@ async def update_user_settings(
         .where(User.id == user_id)
         .values(
             llm_provider=llm_provider,
+            llm_model=llm_model,
             monthly_token_budget=monthly_token_budget,
             updated_at=func.now(),
         )

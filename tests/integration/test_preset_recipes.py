@@ -8,10 +8,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from curio.clients.providers import KeyType
+from curio.crypto import KeyEncryptor, generate_keypair
 from curio.recipes import blank_recipe
+from curio.repositories import keys as keys_repo
 from curio.repositories import sources as sources_repo
 from curio.services import sources as sources_service
 from curio.services import users as users_service
+
+# The API only stores keys here; no worker decrypts them.
+_PUBLIC_KEY = generate_keypair().public_key
 
 EDITED_RECIPE = {
     "prompt_type": "topic",
@@ -20,8 +26,22 @@ EDITED_RECIPE = {
 }
 
 
-async def _login_new_user(client: httpx.AsyncClient, session: AsyncSession, username: str) -> UUID:
+async def _login_new_user(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    username: str,
+    keys: tuple[KeyType, ...] = (KeyType.TMDB, KeyType.GEMINI),
+) -> UUID:
+    """A logged-in user with the keys a prompt needs (TMDB and Gemini) unless told otherwise."""
     provisioned = await users_service.create_user_with_login_token(session, username=username)
+    for key_type in keys:
+        await keys_repo.upsert_api_key(
+            session,
+            user_id=provisioned.user.id,
+            key_type=key_type.value,
+            encrypted_key=KeyEncryptor(_PUBLIC_KEY).encrypt("k-1234"),
+            last4="1234",
+        )
     resp = await client.post("/api/auth/login", json={"token": provisioned.login_token})
     assert resp.status_code == 200
     return provisioned.user.id
@@ -61,15 +81,72 @@ async def test_blank_prompt_gets_a_ready_taste_led_recipe(
     assert body["recipe_edited"] is False
 
 
-async def test_non_empty_prompt_is_stripped_and_left_uncompiled(
+async def test_non_empty_prompt_is_stripped_and_queues_a_compile(
     client: httpx.AsyncClient, session: AsyncSession
 ) -> None:
     await _login_new_user(client, session, "prompt_u")
     body = await _create(client, prompt="  melancholic road thrillers ")
     assert body["prompt"] == "melancholic road thrillers"
-    # Compiling arrives with the compile job; until then the preset has no recipe.
     assert body["recipe"] is None
-    assert body["recipe_status"] is None
+    assert body["recipe_status"] == "compiling"
+    latest = await client.get(f"/api/presets/{body['id']}/jobs/latest?job_kind=compile")
+    job = latest.json()["job"]
+    assert (job["job_kind"], job["status"]) == ("compile", "queued")
+    other_kind = await client.get(f"/api/presets/{body['id']}/jobs/latest?job_kind=regenerate")
+    assert other_kind.json()["job"] is None
+
+
+async def test_prompt_needs_tmdb_and_llm_keys(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    await _login_new_user(client, session, "no_llm_u", keys=(KeyType.TMDB,))
+    resp = await client.post(
+        "/api/presets", json={"name": "P", "media_type": "movie", "prompt": "noir"}
+    )
+    assert resp.status_code == 422
+    assert "missing: gemini" in resp.json()["detail"]
+    assert (await client.get("/api/presets")).json()["presets"] == []  # nothing was saved
+    # A blank prompt needs no LLM key.
+    await _create(client)
+
+
+async def test_prompt_with_a_paused_llm_key_is_rejected(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    user_id = await _login_new_user(client, session, "paused_llm_u")
+    await session.execute(
+        text(
+            "UPDATE user_api_keys SET paused_reason = 'Gemini rejected the API key.' "
+            "WHERE user_id = :u AND key_type = 'gemini'"
+        ),
+        {"u": user_id},
+    )
+    resp = await client.post(
+        "/api/presets", json={"name": "P", "media_type": "movie", "prompt": "noir"}
+    )
+    assert resp.status_code == 409
+    assert "Gemini key paused" in resp.json()["detail"]
+
+
+async def test_compile_route_recompiles_and_blank_prompts_need_no_job(
+    client: httpx.AsyncClient, session: AsyncSession
+) -> None:
+    await _login_new_user(client, session, "compile_route_u")
+    blank = await _create(client)
+    resp = await client.post(f"/api/presets/{blank['id']}/compile")
+    assert resp.status_code == 202
+    assert resp.json()["job_id"] is None
+    assert resp.json()["preset"]["recipe_status"] == "ready"
+
+    prompted = await _create(client, prompt="noir")
+    edited = await client.put(f"/api/presets/{prompted['id']}/recipe", json=EDITED_RECIPE)
+    assert edited.json()["recipe_edited"] is True
+    resp = await client.post(f"/api/presets/{prompted['id']}/compile")
+    assert resp.status_code == 202
+    assert resp.json()["job_id"] is not None
+    assert resp.json()["preset"]["recipe_status"] == "compiling"
+
+    assert (await client.post(f"/api/presets/{UUID(int=5)}/compile")).status_code == 404
 
 
 async def test_prompt_length_is_capped(client: httpx.AsyncClient, session: AsyncSession) -> None:

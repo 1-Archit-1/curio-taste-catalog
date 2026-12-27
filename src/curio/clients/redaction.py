@@ -2,7 +2,7 @@
 
 httpx logs every request URL at INFO, and TMDB v3 keys travel as an `api_key` query parameter.
 httpcore logs request headers at DEBUG. `install_log_redaction` scrubs the first and silences
-the second.
+the second, and does the same for `httpx2`/`httpcore2`, which the LLM SDKs use.
 """
 
 import logging
@@ -29,12 +29,17 @@ class RedactingFilter(logging.Filter):
 
 
 def install_log_redaction() -> None:
-    """Idempotent. Call once when a client that carries credentials is created."""
-    httpx_logger = logging.getLogger("httpx")
-    if not any(isinstance(f, RedactingFilter) for f in httpx_logger.filters):
-        httpx_logger.addFilter(RedactingFilter())
+    """Idempotent. Call once when a client that carries credentials is created.
+
+    The LLM provider SDKs (#23) use `httpx2` and `httpcore2`, which log the same way.
+    """
+    for name in ("httpx", "httpx2"):
+        http_logger = logging.getLogger(name)
+        if not any(isinstance(f, RedactingFilter) for f in http_logger.filters):
+            http_logger.addFilter(RedactingFilter())
     # httpcore's DEBUG output includes raw request headers.
-    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    for name in ("httpcore", "httpcore2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 # The Simkl callback URL carries the one-time authorization `code` and the `state`.

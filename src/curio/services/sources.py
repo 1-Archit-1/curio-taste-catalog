@@ -910,7 +910,7 @@ async def run_lb_import_job(
         reason="letterboxd import",
         private_key=settings.key_private_key,
     )
-    async with TmdbClient(key, rate_limiter) as client:
+    async with TmdbClient(key, rate_limiter, base_url=settings.tmdb_api_base_url) as client:
         result = await import_export_archive(
             session,
             user_id=job.user_id,

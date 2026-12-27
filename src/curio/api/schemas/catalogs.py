@@ -73,6 +73,12 @@ class PresetOut(BaseModel):
     updated_at: datetime
 
 
+class PresetCompileResponse(BaseModel):
+    preset: PresetOut
+    # The compile job to follow over SSE. null for a blank prompt, which needs no compile.
+    job_id: UUID | None = None
+
+
 class PresetListResponse(BaseModel):
     presets: list[PresetOut]
 

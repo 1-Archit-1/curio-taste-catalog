@@ -29,6 +29,10 @@ class User(Base):
             "monthly_token_budget IS NULL OR monthly_token_budget > 0",
             name="users_monthly_token_budget_check",
         ),
+        CheckConstraint(
+            "char_length(llm_model) BETWEEN 1 AND 200",
+            name="users_llm_model_length_check",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -40,6 +44,8 @@ class User(Base):
     addon_token: Mapped[str] = mapped_column(Text, unique=True)
     llm_provider: Mapped[str] = mapped_column(Text, server_default=text("'gemini'"))
     monthly_token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The user's own model for `llm_provider`. NULL uses the server's default for the provider.
+    llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

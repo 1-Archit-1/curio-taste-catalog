@@ -157,7 +157,9 @@ async def update_preferences(
     user_id: UUID,
     llm_provider: KeyType,
     monthly_token_budget: int | None,
+    llm_model: str | None = None,
 ) -> User:
+    """Save the user's LLM provider, model and budget. A blank `llm_model` uses the default."""
     if llm_provider not in LLM_PROVIDERS:
         raise InvalidProviderError(f"'{llm_provider.value}' is not an LLM provider")
     if monthly_token_budget is not None and monthly_token_budget <= 0:
@@ -167,6 +169,7 @@ async def update_preferences(
         session,
         user_id=user_id,
         llm_provider=llm_provider.value,
+        llm_model=(llm_model or "").strip() or None,
         monthly_token_budget=monthly_token_budget,
     )
     if updated is None:

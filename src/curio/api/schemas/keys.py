@@ -22,6 +22,9 @@ class KeyTestResponse(BaseModel):
     ok: bool
     status_code: int | None = None
     detail: str
+    # LLM keys: whether the user's model (or the provider default) is available to the key.
+    # null when it wasn't checked.
+    model_available: bool | None = None
 
 
 class KeySavedResponse(BaseModel):
@@ -29,6 +32,9 @@ class KeySavedResponse(BaseModel):
     configured: bool = True
     last4: str
     updated_at: datetime
+    # See `KeyTestResponse`. When false, `detail` says which model isn't available.
+    model_available: bool | None = None
+    detail: str | None = None
 
 
 class KeyDeletedResponse(BaseModel):

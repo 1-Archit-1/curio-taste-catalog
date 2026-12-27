@@ -9,7 +9,8 @@ from sqlalchemy import func, select, update
 
 from curio.clients.embeddings import EMBEDDING_DIMENSIONS, EmbeddingError, LocalEmbedder
 from curio.clients.ratelimit import RateLimiter
-from curio.clients.tmdb import BASE_URL, TmdbAuthError, TmdbClient, TmdbError, TmdbRef
+from curio.clients.tmdb import DEFAULT_BASE_URL as BASE_URL
+from curio.clients.tmdb import TmdbAuthError, TmdbClient, TmdbError, TmdbRef
 from curio.db.models.catalogs import MediaItem
 from curio.repositories import media as media_repo
 from curio.services import media as media_service

@@ -87,12 +87,29 @@ async def get_latest_preset_job(
     *,
     user_id: UUID,
     preset_id: UUID,
+    job_kind: str | None = None,
 ) -> Job | None:
-    stmt = (
-        select(Job)
-        .where(Job.user_id == user_id, Job.preset_id == preset_id)
-        .order_by(Job.created_at.desc())
-        .limit(1)
+    """The preset's newest job, optionally of one kind only."""
+    stmt = select(Job).where(Job.user_id == user_id, Job.preset_id == preset_id)
+    if job_kind is not None:
+        stmt = stmt.where(Job.job_kind == job_kind)
+    stmt = stmt.order_by(Job.created_at.desc()).limit(1)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def get_active_preset_job(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    job_kind: str,
+) -> Job | None:
+    """The preset's `queued`, `running` or `paused` job of this kind (at most one exists)."""
+    stmt = select(Job).where(
+        Job.user_id == user_id,
+        Job.preset_id == preset_id,
+        Job.job_kind == job_kind,
+        Job.status.in_(("queued", "running", "paused")),
     )
     return (await session.execute(stmt)).scalar_one_or_none()
 
@@ -504,6 +521,32 @@ async def cancel_running_jobs(session: AsyncSession, *, user_id: UUID, job_kind:
             Job.user_id == user_id,
             Job.job_kind == job_kind,
             Job.status == "running",
+        )
+        .values(status="cancelled", finished_at=func.now(), updated_at=func.now())
+        .returning(Job.id)
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def cancel_active_preset_jobs(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    job_kind: str,
+) -> list[UUID]:
+    """Cancel the preset's active jobs of one kind, including a running one.
+
+    A running job's worker loses ownership (every worker write is fenced on `running`), so its
+    uncommitted output is rolled back.
+    """
+    stmt = (
+        update(Job)
+        .where(
+            Job.user_id == user_id,
+            Job.preset_id == preset_id,
+            Job.job_kind == job_kind,
+            Job.status.in_(("queued", "running", "paused")),
         )
         .values(status="cancelled", finished_at=func.now(), updated_at=func.now())
         .returning(Job.id)

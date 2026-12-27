@@ -49,6 +49,8 @@ class TitleRef(_Model):
     tmdb_id: int = Field(gt=0)
     name: str = Field(min_length=1, max_length=300)
     year: int | None = None
+    # TMDB image path ("/abc.jpg"), for showing the poster. None when TMDB has none.
+    poster_path: str | None = Field(default=None, max_length=300)
 
 
 class SeedTitle(_Model):
@@ -122,10 +124,13 @@ class SoftPreferences(_Model):
     `mood_text` is the "feel" of the prompt, shown to users as "Feel". The scorer embeds it and
     compares it with title embeddings (ADR 0011), so it may hold only topic, mood and style, for
     example "melancholic road thrillers" or "Korean thrillers". Years, runtimes, languages and
-    anything negated must be hard constraints instead:
+    anything negated must be hard constraints:
 
     - Embeddings can't do negation. "no horror" in the mood text pulls titles *toward* horror.
     - Constraint words ("1990s", "under 100 minutes") dilute the match without filtering anything.
+
+    A national style may stay in the mood text ("Korean thrillers"), because it describes a feel
+    the embeddings can match. The language itself is still the `original_language` constraint.
 
     `people` are preferred cast or crew ("Villeneuve-style"), not required ones.
     """

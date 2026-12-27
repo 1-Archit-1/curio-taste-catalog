@@ -38,6 +38,7 @@ from curio.api.schemas.auth import (
 from curio.api.schemas.catalogs import (
     MediaType,
     MessageResponse,
+    PresetCompileResponse,
     PresetCreateRequest,
     PresetListResponse,
     PresetOut,
@@ -52,6 +53,7 @@ from curio.api.schemas.catalogs import (
     VetoRequest,
 )
 from curio.api.schemas.jobs import (
+    JobKind,
     JobOut,
     JobStatusResponse,
     LatestPresetJobResponse,
@@ -92,7 +94,12 @@ from curio.api.schemas.sources import (
     SourceUpdateRequest,
 )
 from curio.clients.letterboxd import MAX_ZIP_BYTES, LetterboxdError, LetterboxdNotFoundError
-from curio.clients.providers import API_KEY_TYPES, LLM_PROVIDERS, KeyType
+from curio.clients.providers import (
+    API_KEY_TYPES,
+    LLM_PROVIDERS,
+    KeyType,
+    openrouter_model_exists,
+)
 from curio.crypto import PublicKeyNotConfiguredError
 from curio.db.models.jobs import Job, Run, RunEvent
 from curio.db.models.sources import ImportIssue
@@ -149,7 +156,18 @@ async def _build_settings_response(
         monthly_token_budget=user.monthly_token_budget,
         jobs_paused_reason=keys_service.format_jobs_paused_reason(metadata),
         keys=keys_payload,
+        llm_model=user.llm_model,
+        llm_default_models={p: settings.llm_default_model(p.value) for p in LLM_PROVIDERS},
     )
+
+
+def _model_to_check(user: User, key_type: KeyType, settings: Settings) -> str | None:
+    """The model an LLM key will be used with: the user's own, or the provider default."""
+    if key_type not in LLM_PROVIDERS:
+        return None
+    if user.llm_provider == key_type.value and user.llm_model:
+        return user.llm_model
+    return settings.llm_default_model(key_type.value)
 
 
 @router.post("/auth/login")
@@ -221,12 +239,30 @@ async def update_settings_view(
     session: DbSession,
     settings: AppSettings,
 ) -> SettingsResponse:
+    llm_model = (payload.llm_model or "").strip() or None
+    if (
+        "llm_model" not in payload.model_fields_set
+        and payload.llm_provider.value == user.llm_provider
+    ):
+        llm_model = user.llm_model  # Unchanged provider and no model sent: keep the model.
+    if llm_model is not None and payload.llm_provider is KeyType.OPENROUTER:
+        # OpenRouter's model list is public, so a typo can be caught now. For the other
+        # providers the list needs the key, which only workers can read (ADR 0002).
+        exists = await openrouter_model_exists(
+            llm_model, endpoints=keys_service.provider_endpoints(settings)
+        )
+        if exists is False:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"OpenRouter has no model '{llm_model}'.",
+            )
     try:
         updated = await users_service.update_preferences(
             session,
             user_id=user.id,
             llm_provider=payload.llm_provider,
             monthly_token_budget=payload.monthly_token_budget,
+            llm_model=llm_model,
         )
     except (users_service.InvalidProviderError, ValueError) as exc:
         raise HTTPException(
@@ -254,14 +290,21 @@ async def rotate_addon_token(
 async def test_api_key(
     key_type: KeyType,
     payload: ApiKeyRequest,
-    _: CurrentUser,
+    user: CurrentUser,
+    settings: AppSettings,
 ) -> KeyTestResponse:
     _require_api_key_type(key_type)
-    result = await keys_service.test_api_key(key_type, payload.api_key)
+    result = await keys_service.test_api_key(
+        key_type,
+        payload.api_key,
+        endpoints=keys_service.provider_endpoints(settings),
+        model=_model_to_check(user, key_type, settings),
+    )
     return KeyTestResponse(
         ok=result.ok,
         status_code=result.status_code,
         detail=result.detail,
+        model_available=result.model_available,
     )
 
 
@@ -275,12 +318,14 @@ async def save_api_key(
 ) -> KeySavedResponse:
     _require_api_key_type(key_type)
     try:
-        row = await keys_service.set_user_api_key(
+        saved = await keys_service.set_user_api_key(
             session,
             user_id=user.id,
             key_type=key_type,
             api_key=payload.api_key,
             public_key=settings.key_public_key,
+            endpoints=keys_service.provider_endpoints(settings),
+            model=_model_to_check(user, key_type, settings),
         )
     except PublicKeyNotConfiguredError as exc:
         raise HTTPException(
@@ -293,11 +338,14 @@ async def save_api_key(
             detail=str(exc),
         ) from exc
 
+    row = saved.row
     return KeySavedResponse(
         key_type=KeyType(row.key_type),
         configured=True,
         last4=row.last4,
         updated_at=row.updated_at,
+        model_available=saved.validation.model_available,
+        detail=saved.validation.detail if saved.validation.model_available is False else None,
     )
 
 
@@ -399,12 +447,36 @@ async def list_presets(user: CurrentUser, session: DbSession) -> PresetListRespo
     return PresetListResponse(presets=[_preset_to_out(p) for p in presets])
 
 
+_PRESET_ERRORS: tuple[type[Exception], ...] = (
+    catalogs_service.InvalidPickListError,
+    catalogs_service.RecipeEditsWouldBeLostError,
+    jobs_service.MissingRequiredKeysError,
+    jobs_service.KeyPausedError,
+)
+
+
+def _preset_error(exc: Exception) -> HTTPException:
+    """422 for a bad pick list or a missing key; 409 for paused keys and unconfirmed discards."""
+    if isinstance(exc, catalogs_service.RecipeEditsWouldBeLostError | jobs_service.KeyPausedError):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, jobs_service.MissingRequiredKeysError):
+        detail = (
+            "A prompt needs your TMDB and LLM keys "
+            f"(missing: {', '.join(exc.missing_keys)}). Add them in Settings, "
+            "or leave the prompt blank to follow your taste."
+        )
+        return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail)
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+
+
 @router.post("/presets", status_code=status.HTTP_201_CREATED)
 async def create_preset(
     payload: PresetCreateRequest,
     user: CurrentUser,
     session: DbSession,
+    settings: AppSettings,
 ) -> PresetOut:
+    """Create a preset. A non-empty prompt also queues a `compile` job (TMDB and LLM keys)."""
     try:
         preset = await catalogs_service.create_preset(
             session,
@@ -414,11 +486,12 @@ async def create_preset(
             min_rating=payload.min_rating,
             prompt=payload.prompt,
             pick_list_source_id=payload.pick_list_source_id,
+            compile_cooldown_seconds=settings.compile_cooldown_seconds,
         )
-    except catalogs_service.InvalidPickListError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
-        ) from exc
+    except _PRESET_ERRORS as exc:
+        raise _preset_error(exc) from exc
+    # Commit before responding, so a client that follows the compile job finds it.
+    await session.commit()
     return _preset_to_out(preset)
 
 
@@ -428,27 +501,60 @@ async def update_preset(
     payload: PresetUpdateRequest,
     user: CurrentUser,
     session: DbSession,
+    settings: AppSettings,
 ) -> PresetOut:
+    """Partially update a preset. A new non-empty prompt queues a `compile` job."""
     updates = payload.model_dump(exclude_unset=True)
     try:
         preset = await catalogs_service.update_preset(
             session,
             user_id=user.id,
             preset_id=preset_id,
+            compile_cooldown_seconds=settings.compile_cooldown_seconds,
             **updates,
         )
-    except catalogs_service.InvalidPickListError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
-        ) from exc
-    except catalogs_service.RecipeEditsWouldBeLostError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except _PRESET_ERRORS as exc:
+        raise _preset_error(exc) from exc
     if preset is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Preset not found.",
         )
+    await session.commit()
     return _preset_to_out(preset)
+
+
+@router.post("/presets/{preset_id}/compile", status_code=status.HTTP_202_ACCEPTED)
+async def compile_preset(
+    preset_id: UUID,
+    user: CurrentUser,
+    session: DbSession,
+    settings: AppSettings,
+) -> PresetCompileResponse:
+    """Recompile the preset's prompt. The new recipe replaces any hand edits (ADR 0008 §2).
+
+    The compile starts after the cooldown if the last one was recent. A blank prompt gets the
+    blank recipe at once, with no job.
+    """
+    try:
+        result = await catalogs_service.recompile_preset(
+            session,
+            user_id=user.id,
+            preset_id=preset_id,
+            compile_cooldown_seconds=settings.compile_cooldown_seconds,
+        )
+    except _PRESET_ERRORS as exc:
+        raise _preset_error(exc) from exc
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Preset not found.",
+        )
+    preset, job = result
+    await session.commit()
+    return PresetCompileResponse(
+        preset=_preset_to_out(preset), job_id=job.id if job is not None else None
+    )
 
 
 @router.put("/presets/{preset_id}/recipe")
@@ -661,13 +767,16 @@ async def get_latest_preset_job(
     preset_id: UUID,
     user: CurrentUser,
     session: DbSession,
+    job_kind: Annotated[JobKind | None, Query()] = None,
 ) -> LatestPresetJobResponse:
-    """Return the most recent job, run, and step events for a preset."""
+    """Return the most recent job, run, and step events for a preset, optionally of one kind
+    (for example `compile`, to follow the recipe's status)."""
     try:
         job, run, events = await jobs_service.get_latest_preset_job_status(
             session,
             user_id=user.id,
             preset_id=preset_id,
+            job_kind=job_kind,
         )
     except jobs_service.PresetNotFoundError as exc:
         raise HTTPException(

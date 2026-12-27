@@ -72,6 +72,8 @@ export function SettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [llmProvider, setLlmProvider] = useState<KeyType>("gemini");
+  // Blank uses the server's default model for the provider.
+  const [llmModel, setLlmModel] = useState("");
   const [monthlyBudget, setMonthlyBudget] = useState("");
   const [manifestStatus, setManifestStatus] = useState<StatusMessage>({
     text: "",
@@ -98,6 +100,7 @@ export function SettingsPage() {
     if (response.ok && data) {
       setSettings(data);
       setLlmProvider(data.llm_provider);
+      setLlmModel(data.llm_model ?? "");
       setMonthlyBudget(
         data.monthly_token_budget !== null &&
           data.monthly_token_budget !== undefined
@@ -171,10 +174,12 @@ export function SettingsPage() {
       body: {
         llm_provider: llmProvider,
         monthly_token_budget: parsedBudget,
+        llm_model: llmModel.trim() || null,
       },
     });
     if (response.ok && data) {
       setSettings(data);
+      setLlmModel(data.llm_model ?? "");
       setPrefsStatus({ text: "Preferences saved.", kind: "ok" });
     } else if (response.status !== 401) {
       setPrefsStatus({
@@ -239,9 +244,13 @@ export function SettingsPage() {
       );
       if (response.ok && data) {
         setKeyInputs((prev) => ({ ...prev, [keyType]: "" }));
+        // A valid key whose model isn't available is still saved; say so.
         setKeyStatus(keyType, {
-          text: `Saved (••••${data.last4}).`,
-          kind: "ok",
+          text:
+            data.model_available === false && data.detail
+              ? `Saved (••••${data.last4}). ${data.detail}`
+              : `Saved (••••${data.last4}).`,
+          kind: data.model_available === false ? "err" : "ok",
         });
         await loadSettings();
       } else if (response.status !== 401) {
@@ -344,14 +353,19 @@ export function SettingsPage() {
         <h2>LLM Preferences &amp; Usage Controls</h2>
         <p className="subtitle">
           Choose which configured LLM provider background generation should use,
-          and optionally cap monthly token usage.
+          optionally a model (leave it blank for the default shown), and
+          optionally cap monthly token usage.
         </p>
         <form className="row" onSubmit={(ev) => void handleSavePreferences(ev)}>
           <label className="field">
             Active LLM provider
             <select
               value={llmProvider}
-              onChange={(ev) => setLlmProvider(ev.target.value as KeyType)}
+              onChange={(ev) => {
+                setLlmProvider(ev.target.value as KeyType);
+                // A model name belongs to one provider.
+                setLlmModel("");
+              }}
             >
               {settings.supported_llm_providers.map((provider) => (
                 <option key={provider} value={provider}>
@@ -359,6 +373,16 @@ export function SettingsPage() {
                 </option>
               ))}
             </select>
+          </label>
+          <label className="field grow">
+            Model (optional)
+            <input
+              type="text"
+              maxLength={200}
+              placeholder={settings.llm_default_models[llmProvider] ?? ""}
+              value={llmModel}
+              onChange={(ev) => setLlmModel(ev.target.value)}
+            />
           </label>
           <label className="field grow">
             Monthly token budget (optional)

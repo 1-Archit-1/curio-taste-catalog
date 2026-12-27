@@ -1,0 +1,83 @@
+{
+  "page": 1,
+  "results": [
+    {
+      "adult": false,
+      "gender": 2,
+      "id": 137427,
+      "known_for": [
+        {
+          "adult": false,
+          "backdrop_path": "/8MUZz7oPXQftFTslZpRP3CVMOoq.jpg",
+          "genre_ids": [
+            18,
+            878,
+            9648
+          ],
+          "id": 329865,
+          "media_type": "movie",
+          "original_language": "en",
+          "original_title": "Arrival",
+          "overview": "Taking place after alien crafts land around the world, an expert linguist is recruited by the military to determine whether they come in peace or are a threat.",
+          "popularity": 28.6491,
+          "poster_path": "/pEzNVQfdzYDzVK0XqxERIw2x2se.jpg",
+          "release_date": "2016-11-10",
+          "softcore": false,
+          "title": "Arrival",
+          "video": false,
+          "vote_average": 7.639,
+          "vote_count": 20464
+        },
+        {
+          "adult": false,
+          "backdrop_path": "/fAccm71iLrz8MTZ5ite2hgWV7I4.jpg",
+          "genre_ids": [
+            878,
+            12
+          ],
+          "id": 438631,
+          "media_type": "movie",
+          "original_language": "en",
+          "original_title": "Dune",
+          "overview": "Paul Atreides, a brilliant and gifted young man born into a great destiny beyond his understanding, must travel to the most dangerous planet in the universe to ensure the future of his family and his people. As malevolent forces explode into conflict over the planet's exclusive supply of the most precious resource in existence - a commodity capable of unlocking humanity's greatest potential - only those who can conquer their fear will survive.",
+          "popularity": 118.02,
+          "poster_path": "/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg",
+          "release_date": "2021-09-15",
+          "softcore": false,
+          "title": "Dune",
+          "video": false,
+          "vote_average": 7.788,
+          "vote_count": 16475
+        },
+        {
+          "adult": false,
+          "backdrop_path": "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+          "genre_ids": [
+            878,
+            18
+          ],
+          "id": 335984,
+          "media_type": "movie",
+          "original_language": "en",
+          "original_title": "Blade Runner 2049",
+          "overview": "Thirty years after the events of the first film, a new blade runner, LAPD Officer K, unearths a long-buried secret that has the potential to plunge what's left of society into chaos. K's discovery leads him on a quest to find Rick Deckard, a former LAPD blade runner who has been missing for 30 years.",
+          "popularity": 40.4426,
+          "poster_path": "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
+          "release_date": "2017-10-04",
+          "softcore": false,
+          "title": "Blade Runner 2049",
+          "video": false,
+          "vote_average": 7.6,
+          "vote_count": 16315
+        }
+      ],
+      "known_for_department": "Directing",
+      "name": "Denis Villeneuve",
+      "original_name": "Denis Villeneuve",
+      "popularity": 7.5199,
+      "profile_path": "/433lXlkdMGXzrpwnKM4Ul1sln15.jpg"
+    }
+  ],
+  "total_pages": 1,
+  "total_results": 1
+}

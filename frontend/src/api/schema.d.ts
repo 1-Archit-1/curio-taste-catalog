@@ -167,7 +167,10 @@ export interface paths {
         /** List Presets */
         get: operations["list_presets_api_presets_get"];
         put?: never;
-        /** Create Preset */
+        /**
+         * Create Preset
+         * @description Create a preset. A non-empty prompt also queues a `compile` job (TMDB and LLM keys).
+         */
         post: operations["create_preset_api_presets_post"];
         delete?: never;
         options?: never;
@@ -189,8 +192,34 @@ export interface paths {
         delete: operations["delete_preset_api_presets__preset_id__delete"];
         options?: never;
         head?: never;
-        /** Update Preset */
+        /**
+         * Update Preset
+         * @description Partially update a preset. A new non-empty prompt queues a `compile` job.
+         */
         patch: operations["update_preset_api_presets__preset_id__patch"];
+        trace?: never;
+    };
+    "/api/presets/{preset_id}/compile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compile Preset
+         * @description Recompile the preset's prompt. The new recipe replaces any hand edits (ADR 0008 §2).
+         *
+         *     The compile starts after the cooldown if the last one was recent. A blank prompt gets the
+         *     blank recipe at once, with no job.
+         */
+        post: operations["compile_preset_api_presets__preset_id__compile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/presets/{preset_id}/jobs/latest": {
@@ -202,7 +231,8 @@ export interface paths {
         };
         /**
          * Get Latest Preset Job
-         * @description Return the most recent job, run, and step events for a preset.
+         * @description Return the most recent job, run, and step events for a preset, optionally of one kind
+         *     (for example `compile`, to follow the recipe's status).
          */
         get: operations["get_latest_preset_job_api_presets__preset_id__jobs_latest_get"];
         put?: never;
@@ -813,9 +843,13 @@ export interface components {
              * @default true
              */
             configured: boolean;
+            /** Detail */
+            detail?: string | null;
             key_type: components["schemas"]["KeyType"];
             /** Last4 */
             last4: string;
+            /** Model Available */
+            model_available?: boolean | null;
             /**
              * Updated At
              * Format: date-time
@@ -837,6 +871,8 @@ export interface components {
         KeyTestResponse: {
             /** Detail */
             detail: string;
+            /** Model Available */
+            model_available?: boolean | null;
             /** Ok */
             ok: boolean;
             /** Status Code */
@@ -890,6 +926,12 @@ export interface components {
             weights?: {
                 [key: string]: number;
             } | null;
+        };
+        /** PresetCompileResponse */
+        PresetCompileResponse: {
+            /** Job Id */
+            job_id?: string | null;
+            preset: components["schemas"]["PresetOut"];
         };
         /** PresetCreateRequest */
         PresetCreateRequest: {
@@ -1129,6 +1171,12 @@ export interface components {
             keys: {
                 [key: string]: components["schemas"]["KeyStatusResponse"];
             };
+            /** Llm Default Models */
+            llm_default_models: {
+                [key: string]: string;
+            };
+            /** Llm Model */
+            llm_model?: string | null;
             llm_provider: components["schemas"]["KeyType"];
             /** Monthly Token Budget */
             monthly_token_budget?: number | null;
@@ -1210,10 +1258,13 @@ export interface components {
          *     `mood_text` is the "feel" of the prompt, shown to users as "Feel". The scorer embeds it and
          *     compares it with title embeddings (ADR 0011), so it may hold only topic, mood and style, for
          *     example "melancholic road thrillers" or "Korean thrillers". Years, runtimes, languages and
-         *     anything negated must be hard constraints instead:
+         *     anything negated must be hard constraints:
          *
          *     - Embeddings can't do negation. "no horror" in the mood text pulls titles *toward* horror.
          *     - Constraint words ("1990s", "under 100 minutes") dilute the match without filtering anything.
+         *
+         *     A national style may stay in the mood text ("Korean thrillers"), because it describes a feel
+         *     the embeddings can match. The language itself is still the `original_language` constraint.
          *
          *     `people` are preferred cast or crew ("Villeneuve-style"), not required ones.
          */
@@ -1352,6 +1403,8 @@ export interface components {
             media_type: "movie" | "series";
             /** Name */
             name: string;
+            /** Poster Path */
+            poster_path?: string | null;
             /** Tmdb Id */
             tmdb_id: number;
             /** Year */
@@ -1369,6 +1422,8 @@ export interface components {
         };
         /** UpdateSettingsRequest */
         UpdateSettingsRequest: {
+            /** Llm Model */
+            llm_model?: string | null;
             llm_provider: components["schemas"]["KeyType"];
             /** Monthly Token Budget */
             monthly_token_budget?: number | null;
@@ -1779,9 +1834,42 @@ export interface operations {
             };
         };
     };
-    get_latest_preset_job_api_presets__preset_id__jobs_latest_get: {
+    compile_preset_api_presets__preset_id__compile_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetCompileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_latest_preset_job_api_presets__preset_id__jobs_latest_get: {
+        parameters: {
+            query?: {
+                job_kind?: ("regenerate" | "compile" | "lb_import" | "simkl_sync" | "simkl_revoke") | null;
+            };
             header?: never;
             path: {
                 preset_id: string;
