@@ -1,124 +1,92 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router";
 import { apiClient, extractErrorDetail } from "../api/client";
 import type { components } from "../api/schema";
+import { Modal } from "../components/Modal";
 import { useJobEvents } from "../hooks/useJobEvents";
+import { keyGate } from "../lib/keyGate";
 import styles from "./CatalogsPage.module.css";
+import { PresetForm } from "./catalogs/PresetForm";
+import { PresetTitles } from "./catalogs/PresetTitles";
+import { RecipePanel } from "./catalogs/RecipePanel";
 
 type SlotOut = components["schemas"]["SlotOut"];
 type PresetOut = components["schemas"]["PresetOut"];
-type PresetTitleOut = components["schemas"]["PresetTitleOut"];
-type VetoOut = components["schemas"]["VetoOut"];
 type JobOut = components["schemas"]["JobOut"];
 type RunEventOut = components["schemas"]["RunEventOut"];
-type MediaType = PresetOut["media_type"];
-type VetoKind = VetoOut["kind"];
+type SettingsResponse = components["schemas"]["SettingsResponse"];
+type SourceOut = components["schemas"]["SourceOut"];
 
 interface StatusMessage {
   text: string;
   kind: "" | "ok" | "err";
 }
 
-/** Titles are keyed by TMDB `(media_type, tmdb_id)`; `imdb_id` may be missing. */
-type TitleKey = Pick<PresetTitleOut, "media_type" | "tmdb_id">;
+const NO_STATUS: StatusMessage = { text: "", kind: "" };
 
-function sameTitle(a: TitleKey, b: TitleKey): boolean {
-  return a.media_type === b.media_type && a.tmdb_id === b.tmdb_id;
+const MEDIA_LABELS: Record<PresetOut["media_type"], string> = {
+  movie: "Movies",
+  series: "Series",
+};
+
+/** "new" opens the create form; a preset ID opens its edit form. */
+type FormTarget = "new" | string | null;
+
+function recipeBadge(preset: PresetOut) {
+  if (preset.recipe_status === "compiling") {
+    return <span className="badge badge-active">Reading prompt</span>;
+  }
+  if (preset.recipe_status === "failed") {
+    return <span className="badge badge-err">Prompt failed</span>;
+  }
+  if (!preset.recipe) {
+    return <span className="badge badge-warn">Prompt not read</span>;
+  }
+  return null;
 }
 
-function titleKey(title: TitleKey): string {
-  return `${title.media_type}:${title.tmdb_id}`;
-}
-
-function vetoPath(title: TitleKey) {
-  return {
-    params: { path: { media_type: title.media_type, tmdb_id: title.tmdb_id } },
-  };
-}
-
-interface RecentVeto extends TitleKey {
-  name: string;
-  kind: VetoKind;
-  previousVeto: VetoKind | null;
-}
-
-function parseOptionalRating(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+function jobBadgeClass(status: string, active: boolean): string {
+  if (status === "succeeded") return "badge badge-ok";
+  if (status === "failed" || status === "paused") return "badge badge-err";
+  return active ? "badge badge-active" : "badge";
 }
 
 export function CatalogsPage() {
   const [slots, setSlots] = useState<SlotOut[]>([]);
   const [presets, setPresets] = useState<PresetOut[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
-  const [titles, setTitles] = useState<PresetTitleOut[]>([]);
-  const [loadingTitles, setLoadingTitles] = useState(false);
+  const [settings, setSettings] = useState<SettingsResponse | null>(null);
+  const [pickLists, setPickLists] = useState<SourceOut[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
-  const [tmdbConfigured, setTmdbConfigured] = useState(false);
-  const [tmdbPausedReason, setTmdbPausedReason] = useState<string | null>(null);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [activeJob, setActiveJob] = useState<JobOut | null>(null);
   const [jobEvents, setJobEvents] = useState<RunEventOut[]>([]);
   const [submittingRegenerate, setSubmittingRegenerate] = useState(false);
   const [regenerateError, setRegenerateError] = useState<string | null>(null);
+  const [titlesReloadKey, setTitlesReloadKey] = useState(0);
 
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [slotStatus, setSlotStatus] = useState<StatusMessage>({
-    text: "",
-    kind: "",
-  });
-  const [presetStatus, setPresetStatus] = useState<StatusMessage>({
-    text: "",
-    kind: "",
-  });
-  const [vetoStatus, setVetoStatus] = useState<StatusMessage>({
-    text: "",
-    kind: "",
-  });
-  const [lastVeto, setLastVeto] = useState<RecentVeto | null>(null);
-
-  // Create preset form state
-  const [newName, setNewName] = useState("");
-  const [newMediaType, setNewMediaType] = useState<MediaType>("movie");
-  const [newMinRating, setNewMinRating] = useState("");
-
-  // Inline edit state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editMinRating, setEditMinRating] = useState("");
-
-  const loadTitles = useCallback(async (presetId: string) => {
-    setLoadingTitles(true);
-    const { data, error, response } = await apiClient.GET(
-      "/api/presets/{preset_id}/titles",
-      { params: { path: { preset_id: presetId } } },
-    );
-    setLoadingTitles(false);
-    if (response.ok && data) {
-      setTitles(data.titles);
-    } else if (response.status !== 401) {
-      setVetoStatus({
-        text: extractErrorDetail(error, "Could not load preset titles."),
-        kind: "err",
-      });
-    }
-  }, []);
+  const [slotStatus, setSlotStatus] = useState<StatusMessage>(NO_STATUS);
+  const [presetStatus, setPresetStatus] = useState<StatusMessage>(NO_STATUS);
+  const [formTarget, setFormTarget] = useState<FormTarget>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PresetOut | null>(null);
 
   const refreshSettings = useCallback(async () => {
     const { data, response } = await apiClient.GET("/api/settings");
-    if (response.ok && data) {
-      setTmdbConfigured(data.keys.tmdb?.configured ?? false);
-      setTmdbPausedReason(data.keys.tmdb?.paused_reason ?? null);
-      setSettingsLoaded(true);
-    }
+    if (response.ok && data) setSettings(data);
+  }, []);
+
+  const refreshPresets = useCallback(async () => {
+    const { data, response } = await apiClient.GET("/api/presets");
+    if (response.ok && data) setPresets(data.presets);
   }, []);
 
   const loadInitial = useCallback(async () => {
-    const [slotsRes, presetsRes, settingsRes] = await Promise.all([
+    const [slotsRes, presetsRes, settingsRes, sourcesRes] = await Promise.all([
       apiClient.GET("/api/slots"),
       apiClient.GET("/api/presets"),
       apiClient.GET("/api/settings"),
+      apiClient.GET("/api/sources"),
     ]);
 
     if (!slotsRes.response.ok) {
@@ -140,11 +108,13 @@ export function CatalogsPage() {
       }
       return;
     }
-
     if (settingsRes.response.ok && settingsRes.data) {
-      setTmdbConfigured(settingsRes.data.keys.tmdb?.configured ?? false);
-      setTmdbPausedReason(settingsRes.data.keys.tmdb?.paused_reason ?? null);
-      setSettingsLoaded(true);
+      setSettings(settingsRes.data);
+    }
+    if (sourcesRes.response.ok && sourcesRes.data) {
+      setPickLists(
+        sourcesRes.data.sources.filter((s) => s.role === "pick_list"),
+      );
     }
 
     const loadedSlots = slotsRes.data?.slots ?? [];
@@ -152,34 +122,34 @@ export function CatalogsPage() {
     setSlots(loadedSlots);
     setPresets(loadedPresets);
     setLoadError(null);
+    setLoaded(true);
 
     const firstAssigned = loadedSlots.find((s) => s.preset_id !== null);
-    const defaultPresetId =
-      firstAssigned?.preset_id ?? loadedPresets[0]?.id ?? null;
-    setSelectedPresetId(defaultPresetId);
+    setSelectedPresetId(
+      firstAssigned?.preset_id ?? loadedPresets[0]?.id ?? null,
+    );
   }, []);
 
   useEffect(() => {
     void loadInitial();
   }, [loadInitial]);
 
+  // Follow the selected preset's latest Regenerate.
   useEffect(() => {
-    if (!selectedPresetId) {
-      setTitles([]);
-      setActiveJob(null);
-      setJobEvents([]);
-      setRegenerateError(null);
-      return;
-    }
-    let cancelled = false;
     setActiveJob(null);
     setJobEvents([]);
     setRegenerateError(null);
-    void loadTitles(selectedPresetId);
+    if (!selectedPresetId) return;
+    let cancelled = false;
     void (async () => {
       const { data, response } = await apiClient.GET(
         "/api/presets/{preset_id}/jobs/latest",
-        { params: { path: { preset_id: selectedPresetId } } },
+        {
+          params: {
+            path: { preset_id: selectedPresetId },
+            query: { job_kind: "regenerate" },
+          },
+        },
       );
       if (cancelled) return;
       if (response.ok && data) {
@@ -190,15 +160,13 @@ export function CatalogsPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPresetId, loadTitles]);
+  }, [selectedPresetId]);
 
-  const activeJobId = activeJob?.id ?? null;
-  const activeJobStatus = activeJob?.status ?? null;
   const isJobActive =
-    activeJobStatus === "queued" || activeJobStatus === "running";
+    activeJob?.status === "queued" || activeJob?.status === "running";
 
   useJobEvents({
-    jobId: isJobActive ? activeJobId : null,
+    jobId: isJobActive ? (activeJob?.id ?? null) : null,
     onStep: (event) => {
       // Deduplicate by event ID in case the initial SSE replay overlaps with REST state.
       setJobEvents((prev) =>
@@ -207,17 +175,24 @@ export function CatalogsPage() {
     },
     onTerminal: (job) => {
       setActiveJob(job);
-      if (job.status === "succeeded" && selectedPresetId) {
-        void loadTitles(selectedPresetId);
+      if (job.status === "succeeded") {
+        setTitlesReloadKey((k) => k + 1);
       } else if (job.status === "paused") {
-        // Refresh settings so the TMDB key-paused banner appears immediately.
+        // Refresh settings so the paused-key notice appears at once.
         void refreshSettings();
       }
     },
-    onError: (message) => {
-      setRegenerateError(message);
-    },
+    onError: (message) => setRegenerateError(message),
   });
+
+  function replacePreset(updated: PresetOut) {
+    setPresets((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setSlots((prev) =>
+      prev.map((s) =>
+        s.preset_id === updated.id ? { ...s, preset_name: updated.name } : s,
+      ),
+    );
+  }
 
   async function handleRegenerate() {
     if (!selectedPresetId) return;
@@ -242,7 +217,7 @@ export function CatalogsPage() {
   }
 
   async function handleAssignSlot(slotId: string, presetId: string) {
-    setSlotStatus({ text: "", kind: "" });
+    setSlotStatus(NO_STATUS);
     const { data, error, response } = await apiClient.PUT(
       "/api/slots/{slot_id}",
       {
@@ -261,89 +236,13 @@ export function CatalogsPage() {
     }
   }
 
-  async function handleCreatePreset(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = newName.trim();
-    if (!trimmed) {
-      setPresetStatus({ text: "Preset name is required.", kind: "err" });
-      return;
-    }
-    setPresetStatus({ text: "", kind: "" });
-    const { data, error, response } = await apiClient.POST("/api/presets", {
-      body: {
-        name: trimmed,
-        media_type: newMediaType,
-        min_rating: parseOptionalRating(newMinRating),
-      },
-    });
-    if (response.ok && data) {
-      setPresets((prev) => [...prev, data]);
-      setNewName("");
-      setNewMinRating("");
-      setPresetStatus({ text: `Created "${data.name}".`, kind: "ok" });
-      if (!selectedPresetId) {
-        setSelectedPresetId(data.id);
-      }
-    } else if (response.status !== 401) {
-      setPresetStatus({
-        text: extractErrorDetail(error, "Could not create preset."),
-        kind: "err",
-      });
-    }
-  }
-
-  function startEditPreset(preset: PresetOut) {
-    setEditingId(preset.id);
-    setEditName(preset.name);
-    setEditMinRating(
-      preset.min_rating !== null && preset.min_rating !== undefined
-        ? String(preset.min_rating)
-        : "",
-    );
-  }
-
-  async function handleSavePreset(presetId: string) {
-    const trimmed = editName.trim();
-    if (!trimmed) {
-      setPresetStatus({ text: "Preset name is required.", kind: "err" });
-      return;
-    }
-    setPresetStatus({ text: "", kind: "" });
-    const { data, error, response } = await apiClient.PATCH(
-      "/api/presets/{preset_id}",
-      {
-        params: { path: { preset_id: presetId } },
-        body: {
-          name: trimmed,
-          min_rating: parseOptionalRating(editMinRating),
-          // This form doesn't change the prompt, so there are no recipe edits to discard.
-          discard_recipe_edits: false,
-        },
-      },
-    );
-    if (response.ok && data) {
-      setPresets((prev) => prev.map((p) => (p.id === presetId ? data : p)));
-      setSlots((prev) =>
-        prev.map((s) =>
-          s.preset_id === presetId ? { ...s, preset_name: data.name } : s,
-        ),
-      );
-      setEditingId(null);
-      setPresetStatus({ text: `Saved "${data.name}".`, kind: "ok" });
-    } else if (response.status !== 401) {
-      setPresetStatus({
-        text: extractErrorDetail(error, "Could not update preset."),
-        kind: "err",
-      });
-    }
-  }
-
   async function handleDeletePreset(preset: PresetOut) {
-    setPresetStatus({ text: "", kind: "" });
+    setPresetStatus(NO_STATUS);
     const { error, response } = await apiClient.DELETE(
       "/api/presets/{preset_id}",
       { params: { path: { preset_id: preset.id } } },
     );
+    setDeleteTarget(null);
     if (response.ok) {
       const remaining = presets.filter((p) => p.id !== preset.id);
       setPresets(remaining);
@@ -366,78 +265,24 @@ export function CatalogsPage() {
     }
   }
 
-  async function handleVeto(presetTitle: PresetTitleOut, kind: VetoKind) {
-    setVetoStatus({ text: "", kind: "" });
-    const previousVeto = presetTitle.veto_kind ?? null;
-    const { data, error, response } = await apiClient.PUT(
-      "/api/vetoes/{media_type}/{tmdb_id}",
-      { ...vetoPath(presetTitle), body: { kind } },
-    );
-    if (response.ok && data) {
-      setTitles((prev) =>
-        prev.map((c) =>
-          sameTitle(c, presetTitle) ? { ...c, veto_kind: data.kind } : c,
-        ),
-      );
-      setLastVeto({
-        media_type: presetTitle.media_type,
-        tmdb_id: presetTitle.tmdb_id,
-        name: presetTitle.name,
-        kind: data.kind,
-        previousVeto,
-      });
-    } else if (response.status !== 401) {
-      setVetoStatus({
-        text: extractErrorDetail(error, "Could not save veto."),
-        kind: "err",
-      });
-    }
-  }
-
-  async function handleUndoVeto(
-    title: TitleKey,
-    previousVeto: VetoKind | null = null,
-  ) {
-    setVetoStatus({ text: "", kind: "" });
-    if (previousVeto !== null) {
-      const { data, error, response } = await apiClient.PUT(
-        "/api/vetoes/{media_type}/{tmdb_id}",
-        { ...vetoPath(title), body: { kind: previousVeto } },
-      );
-      if (response.ok && data) {
-        setTitles((prev) =>
-          prev.map((c) =>
-            sameTitle(c, title) ? { ...c, veto_kind: data.kind } : c,
-          ),
-        );
-        setLastVeto((prev) => (prev && sameTitle(prev, title) ? null : prev));
-      } else if (response.status !== 401) {
-        setVetoStatus({
-          text: extractErrorDetail(error, "Could not restore veto."),
-          kind: "err",
-        });
-      }
-      return;
-    }
-
-    const { error, response } = await apiClient.DELETE(
-      "/api/vetoes/{media_type}/{tmdb_id}",
-      vetoPath(title),
-    );
-    if (response.ok) {
-      setTitles((prev) =>
-        prev.map((c) => (sameTitle(c, title) ? { ...c, veto_kind: null } : c)),
-      );
-      setLastVeto((prev) => (prev && sameTitle(prev, title) ? null : prev));
-    } else if (response.status !== 401) {
-      setVetoStatus({
-        text: extractErrorDetail(error, "Could not remove veto."),
-        kind: "err",
-      });
-    }
-  }
-
+  const gate = keyGate(settings);
   const selectedPreset = presets.find((p) => p.id === selectedPresetId) ?? null;
+  const editingPreset =
+    formTarget && formTarget !== "new"
+      ? (presets.find((p) => p.id === formTarget) ?? null)
+      : null;
+
+  const regenerateBlocked = !selectedPreset
+    ? null
+    : (gate.regenerateBlocked ??
+      (selectedPreset.recipe
+        ? null
+        : selectedPreset.recipe_status === "compiling"
+          ? "Curio is still reading this preset's prompt."
+          : "Curio needs to read this preset's prompt first. Use Read prompt below."));
+
+  const slotsFor = (presetId: string) =>
+    slots.filter((s) => s.preset_id === presetId).map((s) => s.name);
 
   return (
     <div>
@@ -450,41 +295,43 @@ export function CatalogsPage() {
       <section className="card">
         <h2>Catalog slots</h2>
         <p className="subtitle">
-          Choose which preset each of the 6 catalogs in your addon app (Stremio,
-          Nuvio and others) shows.
+          Your addon app (Stremio, Nuvio and others) shows six Curio catalogs.
+          Choose which preset fills each one.
         </p>
-        <div className={styles.slotList}>
-          {slots.map((slot) => {
-            const matchingPresets = presets.filter(
-              (p) => p.media_type === slot.media_type,
-            );
-            return (
-              <div
-                key={slot.slot_id}
-                className={styles.slotRow}
-                data-slot-id={slot.slot_id}
-              >
-                <div className={styles.slotInfo}>
-                  <span className={styles.slotName}>{slot.name}</span>
-                  <span className={styles.badge}>{slot.media_type}</span>
-                </div>
-                <select
-                  aria-label={`Preset for ${slot.name}`}
-                  value={slot.preset_id ?? ""}
-                  onChange={(e) =>
-                    void handleAssignSlot(slot.slot_id, e.target.value)
-                  }
-                >
-                  <option value="">Unassigned</option>
-                  {matchingPresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            );
-          })}
+        <div className={styles.slotColumns}>
+          {(["movie", "series"] as const).map((mediaType) => (
+            <div key={mediaType} className={styles.slotColumn}>
+              <h3 className={styles.columnTitle}>{MEDIA_LABELS[mediaType]}</h3>
+              {slots
+                .filter((slot) => slot.media_type === mediaType)
+                .map((slot) => (
+                  <label
+                    key={slot.slot_id}
+                    className={styles.slotRow}
+                    data-slot-id={slot.slot_id}
+                  >
+                    <span className={styles.slotName}>{slot.name}</span>
+                    <select
+                      aria-label={`Preset for ${slot.name}`}
+                      className={slot.preset_id ? "" : styles.unassigned}
+                      value={slot.preset_id ?? ""}
+                      onChange={(e) =>
+                        void handleAssignSlot(slot.slot_id, e.target.value)
+                      }
+                    >
+                      <option value="">Unassigned</option>
+                      {presets
+                        .filter((p) => p.media_type === slot.media_type)
+                        .map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ))}
+            </div>
+          ))}
         </div>
         {slotStatus.text && (
           <div className={`status ${slotStatus.kind}`}>{slotStatus.text}</div>
@@ -492,154 +339,69 @@ export function CatalogsPage() {
       </section>
 
       <section className="card">
-        <h2>Catalog presets</h2>
-        <p className="subtitle">
-          Create and manage your presets, then select one to see its titles.
-        </p>
-
-        <form className={styles.presetForm} onSubmit={handleCreatePreset}>
-          <label className="field grow">
-            <span>Preset name</span>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Late Night Thrillers"
-            />
-          </label>
-          <label className="field">
-            <span>Media type</span>
-            <select
-              value={newMediaType}
-              onChange={(e) => setNewMediaType(e.target.value as MediaType)}
-            >
-              <option value="movie">movie</option>
-              <option value="series">series</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>Min rating (optional)</span>
-            <input
-              type="number"
-              min="0"
-              max="10"
-              step="0.1"
-              value={newMinRating}
-              onChange={(e) => setNewMinRating(e.target.value)}
-              placeholder="7.0"
-            />
-          </label>
-          <button className="btn primary" type="submit">
-            Create Preset
+        <div className={styles.cardHeader}>
+          <div>
+            <h2>Catalog presets</h2>
+            <p className="subtitle">
+              A preset describes what one catalog shows. Select one to see how
+              Curio reads it and the titles it picked.
+            </p>
+          </div>
+          <button
+            className="btn primary"
+            type="button"
+            onClick={() => setFormTarget("new")}
+          >
+            New preset
           </button>
-        </form>
-
-        <div className={styles.presetList}>
-          {presets.length === 0 ? (
-            <p className={styles.muted}>No presets yet.</p>
-          ) : (
-            presets.map((preset) => {
-              const isSelected = preset.id === selectedPresetId;
-              const isEditing = editingId === preset.id;
-              return (
-                <div
-                  key={preset.id}
-                  className={styles.presetRow}
-                  data-preset-id={preset.id}
-                >
-                  {isEditing ? (
-                    <div className="row grow">
-                      <input
-                        type="text"
-                        aria-label="Edit preset name"
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                      />
-                      <input
-                        type="number"
-                        aria-label="Edit min rating"
-                        min="0"
-                        max="10"
-                        step="0.1"
-                        value={editMinRating}
-                        onChange={(e) => setEditMinRating(e.target.value)}
-                        placeholder="Min rating"
-                      />
-                      <button
-                        className="btn primary"
-                        type="button"
-                        onClick={() => void handleSavePreset(preset.id)}
-                      >
-                        Save
-                      </button>
-                      <button
-                        className="btn"
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className={styles.presetMeta}>
-                        <button
-                          type="button"
-                          className={
-                            isSelected
-                              ? `${styles.presetNameBtn} ${styles.presetSelected}`
-                              : styles.presetNameBtn
-                          }
-                          onClick={() => setSelectedPresetId(preset.id)}
-                        >
-                          {preset.name}
-                        </button>
-                        <span
-                          className={
-                            isSelected
-                              ? `${styles.badge} ${styles.badgeActive}`
-                              : styles.badge
-                          }
-                        >
-                          {preset.media_type}
-                        </span>
-                        {preset.min_rating !== null &&
-                          preset.min_rating !== undefined && (
-                            <span className={styles.muted}>
-                              min {preset.min_rating.toFixed(1)}
-                            </span>
-                          )}
-                      </div>
-                      <div className="row">
-                        <button
-                          className="btn"
-                          type="button"
-                          onClick={() => setSelectedPresetId(preset.id)}
-                        >
-                          View titles
-                        </button>
-                        <button
-                          className="btn"
-                          type="button"
-                          onClick={() => startEditPreset(preset)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          className="btn danger"
-                          type="button"
-                          onClick={() => void handleDeletePreset(preset)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })
-          )}
         </div>
+
+        {loaded && presets.length === 0 ? (
+          <div className={styles.emptyPresets}>
+            <p>No presets yet.</p>
+            <p className="muted">
+              Create one with a prompt like “cozy autumn mysteries”, or leave
+              the prompt blank to follow your taste.
+            </p>
+          </div>
+        ) : (
+          <ul className={styles.presetList}>
+            {presets.map((preset) => {
+              const isSelected = preset.id === selectedPresetId;
+              const inSlots = slotsFor(preset.id);
+              return (
+                <li key={preset.id} data-preset-id={preset.id}>
+                  <button
+                    type="button"
+                    className={
+                      isSelected
+                        ? `${styles.presetRow} ${styles.presetSelected}`
+                        : styles.presetRow
+                    }
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedPresetId(preset.id)}
+                  >
+                    <span className={styles.presetTop}>
+                      <span className={styles.presetName}>{preset.name}</span>
+                      <span className="badge">
+                        {MEDIA_LABELS[preset.media_type]}
+                      </span>
+                      {recipeBadge(preset)}
+                    </span>
+                    <span className={styles.presetPrompt}>
+                      {preset.prompt ?? "Follows your taste"}
+                    </span>
+                    <span className={styles.presetSlots}>
+                      {inSlots.length > 0
+                        ? `In ${inSlots.join(", ")}`
+                        : "Not in a catalog slot"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
         {presetStatus.text && (
           <div className={`status ${presetStatus.kind}`}>
             {presetStatus.text}
@@ -647,185 +409,178 @@ export function CatalogsPage() {
         )}
       </section>
 
-      <section className="card">
-        <div className={styles.titlesHeader}>
-          <h2>
-            Preset titles{selectedPreset ? `: ${selectedPreset.name}` : ""}
-          </h2>
-          {selectedPreset && (
-            <button
-              className="btn primary"
-              type="button"
-              disabled={
-                !tmdbConfigured ||
-                tmdbPausedReason !== null ||
-                isJobActive ||
-                submittingRegenerate
-              }
-              onClick={() => void handleRegenerate()}
-            >
-              {isJobActive ? "Regenerating..." : "Regenerate"}
-            </button>
-          )}
-        </div>
-
-        {selectedPreset && tmdbPausedReason && (
-          <div className="notice notice-err" role="alert">
-            TMDB key paused: {tmdbPausedReason}. Replace your TMDB key in
-            Settings to resume.
-          </div>
-        )}
-
-        {selectedPreset &&
-          settingsLoaded &&
-          !tmdbConfigured &&
-          !tmdbPausedReason && (
-            <div className="notice">
-              Add a TMDB API key in Settings to regenerate.
+      {selectedPreset && (
+        <section
+          className="card"
+          aria-label={`Preset ${selectedPreset.name}`}
+          data-selected-preset={selectedPreset.id}
+        >
+          <div className={styles.detailHeader}>
+            <div>
+              <h2 className={styles.detailTitle}>{selectedPreset.name}</h2>
+              <div className={styles.detailMeta}>
+                <span className="badge">
+                  {MEDIA_LABELS[selectedPreset.media_type]}
+                </span>
+                {selectedPreset.min_rating != null && (
+                  <span className="muted">
+                    Rated {selectedPreset.min_rating.toFixed(1)}+
+                  </span>
+                )}
+              </div>
             </div>
-          )}
-
-        {regenerateError && <div className="status err">{regenerateError}</div>}
-
-        {selectedPreset && activeJob && (
-          <section className={styles.jobBox} aria-label="Regeneration status">
-            <div className={styles.jobHeader}>
-              <span className={styles.jobTitle}>Latest run</span>
-              <span
-                className={
-                  activeJob.status === "succeeded"
-                    ? `${styles.badge} ${styles.badgeOk}`
-                    : activeJob.status === "failed" ||
-                        activeJob.status === "paused"
-                      ? `${styles.badge} ${styles.badgeErr}`
-                      : isJobActive
-                        ? `${styles.badge} ${styles.badgeActive}`
-                        : styles.badge
-                }
+            <div className="row">
+              <button
+                className="btn"
+                type="button"
+                onClick={() => setFormTarget(selectedPreset.id)}
               >
-                {activeJob.status}
-              </span>
+                Edit
+              </button>
+              <button
+                className="btn danger"
+                type="button"
+                onClick={() => setDeleteTarget(selectedPreset)}
+              >
+                Delete
+              </button>
             </div>
-            {(activeJob.paused_reason || activeJob.last_error) && (
-              <p className={styles.jobError}>
-                {activeJob.paused_reason || activeJob.last_error}
-              </p>
-            )}
-            {jobEvents.length > 0 && (
-              <ul className={styles.eventList}>
-                {jobEvents.map((ev) => (
-                  <li key={ev.id} className={styles.eventItem}>
-                    <span className={styles.eventStep}>{ev.step}</span>
-                    <span>{ev.message}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+          </div>
 
-        {lastVeto && (
-          <div className={styles.undoBanner} role="status">
-            <span>
-              Marked <strong>{lastVeto.name}</strong> as{" "}
-              {lastVeto.kind === "seen" ? "Seen" : "Not for me"}.
-            </span>
+          <blockquote className={styles.prompt}>
+            {selectedPreset.prompt ? (
+              <>“{selectedPreset.prompt}”</>
+            ) : (
+              <span className="muted">
+                No prompt. This preset follows your taste alone.
+              </span>
+            )}
+          </blockquote>
+
+          <RecipePanel
+            preset={selectedPreset}
+            promptBlocked={gate.promptBlocked}
+            onPresetChange={replacePreset}
+            onRefresh={refreshPresets}
+          />
+
+          <PresetTitles
+            presetId={selectedPreset.id}
+            reloadKey={titlesReloadKey}
+            action={
+              <button
+                className="btn primary"
+                type="button"
+                disabled={
+                  regenerateBlocked !== null ||
+                  isJobActive ||
+                  submittingRegenerate
+                }
+                title={regenerateBlocked ?? undefined}
+                onClick={() => void handleRegenerate()}
+              >
+                {isJobActive ? "Regenerating..." : "Regenerate titles"}
+              </button>
+            }
+          >
+            {regenerateBlocked && (
+              <div className="notice" role="status">
+                {regenerateBlocked}{" "}
+                {gate.regenerateBlocked && (
+                  <Link to="/settings">Open Settings</Link>
+                )}
+              </div>
+            )}
+
+            {regenerateError && (
+              <div className="status err">{regenerateError}</div>
+            )}
+
+            {activeJob && (
+              <section
+                className={styles.jobBox}
+                aria-label="Regeneration status"
+              >
+                <div className={styles.jobHeader}>
+                  <span className={styles.jobTitle}>Latest run</span>
+                  <span
+                    className={jobBadgeClass(activeJob.status, isJobActive)}
+                  >
+                    {activeJob.status}
+                  </span>
+                </div>
+                {(activeJob.paused_reason || activeJob.last_error) && (
+                  <p className={styles.jobError}>
+                    {activeJob.paused_reason || activeJob.last_error}
+                  </p>
+                )}
+                {jobEvents.length > 0 && (
+                  <ul className={styles.eventList}>
+                    {jobEvents.map((ev) => (
+                      <li key={ev.id} className={styles.eventItem}>
+                        <span className={styles.eventStep}>{ev.step}</span>
+                        <span>{ev.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </PresetTitles>
+        </section>
+      )}
+
+      {formTarget !== null && (formTarget === "new" || editingPreset) && (
+        <PresetForm
+          preset={editingPreset ?? undefined}
+          promptBlocked={gate.promptBlocked}
+          pickLists={pickLists}
+          onClose={() => setFormTarget(null)}
+          onSaved={(saved) => {
+            if (formTarget === "new") {
+              setPresets((prev) => [...prev, saved]);
+              setSelectedPresetId(saved.id);
+              setPresetStatus({ text: `Created "${saved.name}".`, kind: "ok" });
+            } else {
+              replacePreset(saved);
+              setPresetStatus({ text: `Saved "${saved.name}".`, kind: "ok" });
+            }
+            setFormTarget(null);
+          }}
+        />
+      )}
+
+      <Modal
+        title="Delete preset?"
+        open={deleteTarget !== null}
+        size="small"
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
             <button
               className="btn"
               type="button"
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className="btn danger"
+              type="button"
               onClick={() =>
-                void handleUndoVeto(lastVeto, lastVeto.previousVeto)
+                deleteTarget && void handleDeletePreset(deleteTarget)
               }
             >
-              Undo
+              Delete preset
             </button>
-          </div>
-        )}
-
-        {vetoStatus.text && (
-          <div className={`status ${vetoStatus.kind}`}>{vetoStatus.text}</div>
-        )}
-
-        {!selectedPreset ? (
-          <p className={styles.muted}>
-            Select or create a preset to see its titles.
-          </p>
-        ) : loadingTitles ? (
-          <p className={styles.muted}>Loading titles...</p>
-        ) : titles.length === 0 ? (
-          <p className={styles.muted}>No titles in this preset yet.</p>
-        ) : (
-          <div className={styles.titleGrid}>
-            {titles.map((presetTitle) => (
-              <article
-                key={titleKey(presetTitle)}
-                data-title-key={titleKey(presetTitle)}
-                className={
-                  presetTitle.veto_kind
-                    ? `${styles.titleCard} ${styles.titleVetoed}`
-                    : styles.titleCard
-                }
-              >
-                <img
-                  className={styles.poster}
-                  src={presetTitle.poster}
-                  alt={presetTitle.name}
-                />
-                <div className={styles.titleBody}>
-                  <div className={styles.titleName}>{presetTitle.name}</div>
-                  <div className={styles.titleSub}>
-                    {presetTitle.year !== null &&
-                      presetTitle.year !== undefined && (
-                        <span>{presetTitle.year}</span>
-                      )}
-                    {presetTitle.rating !== null &&
-                      presetTitle.rating !== undefined && (
-                        <span>★ {presetTitle.rating.toFixed(1)}</span>
-                      )}
-                    {presetTitle.veto_kind && (
-                      <span className={`${styles.badge} ${styles.badgeVeto}`}>
-                        {presetTitle.veto_kind === "seen"
-                          ? "Seen"
-                          : "Not for me"}
-                      </span>
-                    )}
-                  </div>
-                  {(presetTitle.blurb || presetTitle.description) && (
-                    <p className={styles.titleDesc}>
-                      {presetTitle.blurb || presetTitle.description}
-                    </p>
-                  )}
-                  <div className={styles.titleActions}>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => void handleVeto(presetTitle, "seen")}
-                    >
-                      Seen
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => void handleVeto(presetTitle, "not_for_me")}
-                    >
-                      Not for me
-                    </button>
-                    {presetTitle.veto_kind && (
-                      <button
-                        className="btn"
-                        type="button"
-                        onClick={() => void handleUndoVeto(presetTitle)}
-                      >
-                        Undo
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+          </>
+        }
+      >
+        <p className={styles.confirmText}>
+          “{deleteTarget?.name}” and its titles will be removed. Catalog slots
+          that show it become unassigned.
+        </p>
+      </Modal>
     </div>
   );
 }

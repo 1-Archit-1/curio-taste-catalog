@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Link } from "react-router";
 import { apiClient, extractErrorDetail } from "../api/client";
 import type { components } from "../api/schema";
 import styles from "./SettingsPage.module.css";
@@ -303,6 +304,99 @@ export function SettingsPage() {
     );
   }
 
+  const llmProviders = PROVIDERS.filter((p) => p.id !== "tmdb");
+  const activeLlm = llmProviders.find((p) => p.id === llmProvider);
+  const otherLlms = llmProviders.filter((p) => p.id !== llmProvider);
+
+  function renderKeyRow(provider: ProviderMeta) {
+    const info = settings?.keys[provider.id] ?? {
+      configured: false,
+      last4: null,
+      updated_at: null,
+      paused_reason: null,
+    };
+    const rowStatus = keyStatuses[provider.id] ?? { text: "", kind: "" };
+    const isBusy = busyKey === provider.id;
+    return (
+      <div
+        key={provider.id}
+        className={styles.keyItem}
+        data-key-type={provider.id}
+      >
+        <div className={styles.keyHeader}>
+          <span className={styles.keyLabel}>
+            {provider.label}{" "}
+            {info.configured && info.paused_reason ? (
+              <span className="badge badge-err">Paused</span>
+            ) : info.configured ? (
+              <span className="badge badge-ok">{`••••${info.last4 ?? ""}`}</span>
+            ) : (
+              <span className="badge">Not set</span>
+            )}
+          </span>
+          <span className={styles.keyMeta}>
+            {info.updated_at
+              ? `Updated ${formatUtcTimestamp(info.updated_at)}`
+              : ""}
+          </span>
+        </div>
+        {info.configured && info.paused_reason && (
+          <p className={styles.pausedReason}>
+            {info.paused_reason} Save a new key to resume.
+          </p>
+        )}
+        <div className="row">
+          <input
+            aria-label={provider.label}
+            type="password"
+            className="grow mono"
+            placeholder={provider.placeholder}
+            autoComplete="off"
+            value={keyInputs[provider.id] ?? ""}
+            onChange={(ev) =>
+              setKeyInputs((prev) => ({
+                ...prev,
+                [provider.id]: ev.target.value,
+              }))
+            }
+            disabled={isBusy}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={isBusy}
+            onClick={() => void handleTestKey(provider.id)}
+          >
+            Test
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={isBusy}
+            onClick={() => void handleSaveKey(provider.id)}
+          >
+            Save
+          </button>
+          {info.configured && (
+            <button
+              type="button"
+              className="btn danger"
+              disabled={isBusy}
+              onClick={() => void handleDeleteKey(provider.id)}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        <div className={`status${rowStatus.kind ? ` ${rowStatus.kind}` : ""}`}>
+          {rowStatus.text}
+        </div>
+      </div>
+    );
+  }
+
+  const tmdbProvider = PROVIDERS[0];
+
   return (
     <section aria-label="Settings">
       {settings.jobs_paused_reason && (
@@ -313,10 +407,10 @@ export function SettingsPage() {
       )}
 
       <div className="card">
-        <h2>Addon Manifest URL</h2>
+        <h2>Install in your addon app</h2>
         <p className="subtitle">
-          Install this secret URL in Stremio or Nuvio. Anyone with this URL can
-          read your catalogs; rotate it if leaked.
+          Add this secret URL as an addon in Stremio or Nuvio. Anyone with it
+          can read your catalogs, so rotate it if it leaks.
         </p>
         <div className="row">
           <input
@@ -350,65 +444,114 @@ export function SettingsPage() {
       </div>
 
       <div className="card">
-        <h2>LLM Preferences &amp; Usage Controls</h2>
+        <h2>Keys</h2>
         <p className="subtitle">
-          Choose which configured LLM provider background generation should use,
-          optionally a model (leave it blank for the default shown), and
-          optionally cap monthly token usage.
+          Curio uses your own keys. TMDB is needed for everything; an LLM key is
+          needed only to read prompts.
         </p>
-        <form className="row" onSubmit={(ev) => void handleSavePreferences(ev)}>
-          <label className="field">
-            Active LLM provider
-            <select
-              value={llmProvider}
-              onChange={(ev) => {
-                setLlmProvider(ev.target.value as KeyType);
-                // A model name belongs to one provider.
-                setLlmModel("");
-              }}
-            >
-              {settings.supported_llm_providers.map((provider) => (
-                <option key={provider} value={provider}>
-                  {PROVIDER_DISPLAY_NAMES[provider] ?? provider}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field grow">
-            Model (optional)
-            <input
-              type="text"
-              maxLength={200}
-              placeholder={settings.llm_default_models[llmProvider] ?? ""}
-              value={llmModel}
-              onChange={(ev) => setLlmModel(ev.target.value)}
-            />
-          </label>
-          <label className="field grow">
-            Monthly token budget (optional)
-            <input
-              type="number"
-              min={1}
-              step={1}
-              placeholder="No cap"
-              value={monthlyBudget}
-              onChange={(ev) => setMonthlyBudget(ev.target.value)}
-            />
-          </label>
-          <button className={`btn primary ${styles.alignEnd}`} type="submit">
-            Save Preferences
-          </button>
-        </form>
-        <div
-          className={`status${prefsStatus.kind ? ` ${prefsStatus.kind}` : ""}`}
-        >
-          {prefsStatus.text}
-        </div>
-      </div>
 
-      <div className="card">
-        <h2>API Keys</h2>
-        <div className="notice">
+        <section className={styles.keyGroup} aria-label="TMDB key">
+          <header className={styles.groupHeader}>
+            <h3>TMDB</h3>
+            <span className="badge badge-accent">Required</span>
+          </header>
+          <p className={styles.groupText}>
+            Finds titles and their posters, ratings and details. A key is free
+            from{" "}
+            <a
+              href="https://www.themoviedb.org/settings/api"
+              target="_blank"
+              rel="noreferrer"
+            >
+              themoviedb.org
+            </a>
+            .
+          </p>
+          {tmdbProvider && renderKeyRow(tmdbProvider)}
+        </section>
+
+        <section className={styles.keyGroup} aria-label="LLM key">
+          <header className={styles.groupHeader}>
+            <h3>LLM</h3>
+            <span className="badge">For prompts</span>
+          </header>
+          <p className={styles.groupText}>
+            Reads your preset prompts and turns them into rules Curio can search
+            with. Pick a provider, optionally a model (blank uses the default
+            shown) and a monthly token cap.
+          </p>
+          <form
+            className={`row ${styles.prefs}`}
+            onSubmit={(ev) => void handleSavePreferences(ev)}
+          >
+            <label className="field">
+              Active LLM provider
+              <select
+                value={llmProvider}
+                onChange={(ev) => {
+                  setLlmProvider(ev.target.value as KeyType);
+                  // A model name belongs to one provider.
+                  setLlmModel("");
+                }}
+              >
+                {settings.supported_llm_providers.map((provider) => (
+                  <option key={provider} value={provider}>
+                    {PROVIDER_DISPLAY_NAMES[provider] ?? provider}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field grow">
+              Model (optional)
+              <input
+                type="text"
+                maxLength={200}
+                placeholder={settings.llm_default_models[llmProvider] ?? ""}
+                value={llmModel}
+                onChange={(ev) => setLlmModel(ev.target.value)}
+              />
+            </label>
+            <label className="field grow">
+              Monthly token budget (optional)
+              <input
+                type="number"
+                min={1}
+                step={1}
+                placeholder="No cap"
+                value={monthlyBudget}
+                onChange={(ev) => setMonthlyBudget(ev.target.value)}
+              />
+            </label>
+            <button className={`btn primary ${styles.alignEnd}`} type="submit">
+              Save Preferences
+            </button>
+          </form>
+          <div
+            className={`status${prefsStatus.kind ? ` ${prefsStatus.kind}` : ""}`}
+          >
+            {prefsStatus.text}
+          </div>
+          {activeLlm && renderKeyRow(activeLlm)}
+          {otherLlms.length > 0 && (
+            <details className={styles.otherKeys}>
+              <summary>Keys for other providers</summary>
+              {otherLlms.map((provider) => renderKeyRow(provider))}
+            </details>
+          )}
+        </section>
+
+        <section className={styles.keyGroup} aria-label="Simkl">
+          <header className={styles.groupHeader}>
+            <h3>Simkl</h3>
+            <span className="badge">Optional</span>
+          </header>
+          <p className={styles.groupText}>
+            Brings in your watch history. Connect it on the{" "}
+            <Link to="/sources">Taste Sources</Link> tab; it needs no key.
+          </p>
+        </section>
+
+        <div className={styles.trust}>
           <strong>Trust &amp; key safety notice:</strong> Stored API keys are
           encrypted with a public key so the API process cannot read them, and
           decrypted only by background workers during generation. However,{" "}
@@ -421,97 +564,8 @@ export function SettingsPage() {
             dedicated Gemini API key restricted to the Gemini API with a quota
             cap
           </strong>{" "}
-          in Google Cloud — and similarly using dedicated, spend-capped keys for
+          in Google Cloud, and similarly using dedicated, spend-capped keys for
           OpenAI, Anthropic, or OpenRouter.
-        </div>
-
-        <div>
-          {PROVIDERS.map((provider) => {
-            const info = settings.keys[provider.id] ?? {
-              configured: false,
-              last4: null,
-              updated_at: null,
-            };
-            const rowStatus = keyStatuses[provider.id] ?? {
-              text: "",
-              kind: "",
-            };
-            const isBusy = busyKey === provider.id;
-
-            return (
-              <div
-                key={provider.id}
-                className={styles.keyItem}
-                data-key-type={provider.id}
-              >
-                <div className={styles.keyHeader}>
-                  <span className={styles.keyLabel}>
-                    {provider.label}{" "}
-                    {info.configured ? (
-                      <span className={`${styles.badge} ${styles.badgeOk}`}>
-                        {`••••${info.last4 ?? ""}`}
-                      </span>
-                    ) : (
-                      <span className={styles.badge}>Not set</span>
-                    )}
-                  </span>
-                  <span className={styles.keyMeta}>
-                    {info.updated_at
-                      ? `Updated ${formatUtcTimestamp(info.updated_at)}`
-                      : ""}
-                  </span>
-                </div>
-                <div className="row">
-                  <input
-                    aria-label={provider.label}
-                    type="password"
-                    className="grow mono"
-                    placeholder={provider.placeholder}
-                    autoComplete="off"
-                    value={keyInputs[provider.id] ?? ""}
-                    onChange={(ev) =>
-                      setKeyInputs((prev) => ({
-                        ...prev,
-                        [provider.id]: ev.target.value,
-                      }))
-                    }
-                    disabled={isBusy}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={isBusy}
-                    onClick={() => void handleTestKey(provider.id)}
-                  >
-                    Test
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    disabled={isBusy}
-                    onClick={() => void handleSaveKey(provider.id)}
-                  >
-                    Save
-                  </button>
-                  {info.configured && (
-                    <button
-                      type="button"
-                      className="btn danger"
-                      disabled={isBusy}
-                      onClick={() => void handleDeleteKey(provider.id)}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-                <div
-                  className={`status${rowStatus.kind ? ` ${rowStatus.kind}` : ""}`}
-                >
-                  {rowStatus.text}
-                </div>
-              </div>
-            );
-          })}
         </div>
       </div>
 
