@@ -1926,6 +1926,121 @@ async def test_worker_loop_survives_an_exception_escaping_process_one_job(
     )
 
 
+async def test_claim_with_job_kinds_takes_only_those_kinds(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    keypair: Keypair,
+) -> None:
+    provisioned, preset_id, regenerate = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "claim_kinds_user"
+    )
+    assert regenerate is not None
+    async with audit_session_factory() as s:
+        compile_job = await jobs_repo.enqueue_job(
+            s,
+            user_id=provisioned.user.id,
+            preset_id=preset_id,
+            job_kind="compile",
+            trigger="manual",
+            required_keys=[],
+        )
+        await s.commit()
+    # The older regenerate job and its expired lease are both invisible to a compile-only claim.
+    await _simulate_dead_worker(audit_session_factory, regenerate)
+
+    async with audit_session_factory() as s:
+        claimed = await jobs_repo.claim_next_job(
+            s, worker_id="c", lease_seconds=60, job_kinds=("compile",)
+        )
+        assert claimed is not None and claimed.job.id == compile_job.id
+        await s.commit()
+    async with audit_session_factory() as s:
+        assert (
+            await jobs_repo.claim_next_job(
+                s, worker_id="c", lease_seconds=60, job_kinds=("compile",)
+            )
+            is None
+        )
+
+
+async def test_compile_starts_while_the_main_slot_runs_a_long_job(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    migrated_database_url: str,
+    keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    from curio import worker
+
+    provisioned, preset_id, regenerate = await _seed_job(
+        audit_session_factory, make_committed_user, keypair, "compile_slot_user"
+    )
+    assert regenerate is not None
+    long_job_started = asyncio.Event()
+    release_long_job = asyncio.Event()
+
+    async def long_job(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
+        long_job_started.set()
+        await release_long_job.wait()
+
+    _stub_starter(monkeypatch, long_job)
+    compile_claimed_by: list[str | None] = []
+
+    async def fake_compile(ctx: jobs_service.JobContext) -> None:
+        compile_claimed_by.append(ctx.job.claimed_by)
+
+    monkeypatch.setitem(
+        jobs_service.JOB_REGISTRY,
+        "compile",
+        replace(jobs_service.JOB_REGISTRY["compile"], handler=fake_compile),
+    )
+    settings = Settings(
+        _env_file=None,
+        database_url=migrated_database_url,
+        key_public_key=keypair.public_key,
+        key_private_key=keypair.private_key,
+        worker_heartbeat_seconds=0.2,
+    )
+    stop = asyncio.Event()
+    task = asyncio.create_task(worker.run(settings, stop))
+    try:
+        async with asyncio.timeout(10):
+            await long_job_started.wait()
+        async with audit_session_factory() as s:
+            compile_job = await jobs_repo.enqueue_job(
+                s,
+                user_id=provisioned.user.id,
+                preset_id=preset_id,
+                job_kind="compile",
+                trigger="manual",
+                required_keys=[],
+            )
+            await s.commit()
+        # The compile slot polls every 0.2 s here (min(heartbeat, 1 s) in production).
+        async with asyncio.timeout(5):
+            while True:
+                async with audit_session_factory() as s:
+                    done = await jobs_repo.get_job(
+                        s, user_id=provisioned.user.id, job_id=compile_job.id
+                    )
+                assert done is not None
+                if done.status == "succeeded":
+                    break
+                await asyncio.sleep(0.05)
+        assert not release_long_job.is_set()
+        assert len(compile_claimed_by) == 1
+        assert (compile_claimed_by[0] or "").endswith(":compile")
+    finally:
+        release_long_job.set()
+        stop.set()
+        await asyncio.wait_for(task, timeout=10)
+    async with audit_session_factory() as s:
+        finished = await jobs_repo.get_job(s, user_id=provisioned.user.id, job_id=regenerate.id)
+    assert finished is not None and finished.status == "succeeded"
+
+
 # --- Enqueue: paused keys, integrity errors, commit before respond -------------------------------
 
 

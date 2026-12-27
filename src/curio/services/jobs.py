@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -647,18 +647,21 @@ async def process_one_job(
     settings: Settings,
     rate_limiter: RateLimiter,
     worker_id: str,
+    job_kinds: Sequence[str] | None = None,
 ) -> bool:
     """Claim and execute a single job. Returns `False` if nothing was runnable.
 
     The claim sets a lease that a background task renews while the job runs. If the worker dies,
     the lease expires and another worker reclaims the job. Every later write to the job is
     fenced on `claimed_by`, so a worker that lost its job cannot overwrite the new owner's state.
+    `job_kinds`, when given, limits the claim to those kinds.
     """
     async with session_factory() as claim_session:
         claimed = await jobs_repo.claim_next_job(
             claim_session,
             worker_id=worker_id,
             lease_seconds=settings.job_lease_seconds,
+            job_kinds=job_kinds,
         )
         if claimed is None:
             return False
