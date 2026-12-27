@@ -1,6 +1,7 @@
 """Background job queue, execution run, and run event persistence."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -126,11 +127,13 @@ async def claim_next_job(
     *,
     worker_id: str,
     lease_seconds: int,
+    job_kinds: Sequence[str] | None = None,
 ) -> ClaimedJob | None:
     """Claim the next runnable job using SKIP LOCKED.
 
     Runnable means `queued` and due, or `running` with an expired lease (its worker died or
-    stopped renewing). The claim sets a fresh lease and counts one attempt.
+    stopped renewing). The claim sets a fresh lease and counts one attempt. `job_kinds`, when
+    given, limits the claim to those kinds.
     """
     pick_stmt = (
         select(Job.id, Job.status)
@@ -144,6 +147,8 @@ async def claim_next_job(
         .with_for_update(skip_locked=True)
         .limit(1)
     )
+    if job_kinds is not None:
+        pick_stmt = pick_stmt.where(Job.job_kind.in_(job_kinds))
     picked = (await session.execute(pick_stmt)).one_or_none()
     if picked is None:
         return None
