@@ -21,7 +21,7 @@ from curio.api.job_events import JobEventHub
 from curio.clients.embeddings import EmbeddingError
 from curio.clients.providers import KeyType
 from curio.clients.ratelimit import RateLimiter
-from curio.clients.tmdb import BASE_URL as TMDB_BASE_URL
+from curio.clients.tmdb import DEFAULT_BASE_URL as TMDB_BASE_URL
 from curio.clients.tmdb import TmdbAuthError, TmdbRateLimitError
 from curio.crypto import KeyEncryptor, Keypair
 from curio.db.engine import to_sqlalchemy_url
@@ -976,13 +976,15 @@ async def test_unknown_job_kind_fails_permanently_with_a_clear_message(
     make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
     migrated_database_url: str,
     keypair: Keypair,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provisioned, preset_id, _ = await _seed_job(
         audit_session_factory, make_committed_user, keypair, "unknown_kind_user", enqueue=False
     )
     user_id = provisioned.user.id
+    # Every kind the CHECK constraint allows has a handler, so unregister one for this test.
+    monkeypatch.delitem(jobs_service.JOB_REGISTRY, "compile")
     async with audit_session_factory() as s:
-        # `compile` passes the CHECK constraint but has no handler until a later PR registers it.
         job = await jobs_repo.enqueue_job(
             s,
             user_id=user_id,

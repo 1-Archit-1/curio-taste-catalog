@@ -44,6 +44,9 @@ def _mock_all_providers_ok(respx_mock) -> None:
     respx_mock.get("https://openrouter.ai/api/v1/auth/key").mock(
         return_value=httpx.Response(200, json={"data": {}})
     )
+    respx_mock.get("https://openrouter.ai/api/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": []})
+    )
 
 
 async def _make_client_for_session(

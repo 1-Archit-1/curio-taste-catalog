@@ -242,6 +242,41 @@ async def delete_preset(
     return (result.rowcount or 0) > 0
 
 
+async def lock_preset(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+) -> CatalogPreset | None:
+    """Read the preset with a row lock held until the transaction ends."""
+    stmt = (
+        select(CatalogPreset)
+        .where(CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def fail_compiling_recipe(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    error: str,
+) -> None:
+    """Mark a `compiling` recipe as failed. The previous recipe, if any, is kept."""
+    await session.execute(
+        update(CatalogPreset)
+        .where(
+            CatalogPreset.user_id == user_id,
+            CatalogPreset.id == preset_id,
+            CatalogPreset.recipe_status == "compiling",
+        )
+        .values(recipe_status="failed", recipe_error=error, updated_at=func.now())
+    )
+
+
 async def unlink_pick_list_source(
     session: AsyncSession,
     *,

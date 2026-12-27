@@ -121,3 +121,22 @@ def test_tmdb_cache_settings_bounds_are_accepted():
         tmdb_max_pages=500,
     )
     assert (settings.tmdb_cache_max_age_days, settings.tmdb_max_pages) == (1, 500)
+
+
+def test_blank_llm_settings_fall_back_to_the_defaults(monkeypatch):
+    # docker-compose passes unset variables as empty strings.
+    for name in ("LLM_DEFAULT_MODEL_GEMINI", "OPENROUTER_API_BASE_URL", "COMPILE_COOLDOWN_SECONDS"):
+        monkeypatch.setenv(name, "")
+    settings = Settings(_env_file=None, database_url="postgresql://x@localhost/x")
+    assert settings.llm_default_model("gemini") == "gemini-3.5-flash-lite"
+    assert settings.openrouter_api_base_url == "https://openrouter.ai/api/v1"
+    assert settings.compile_cooldown_seconds == 60
+
+
+def test_provider_urls_are_configurable_and_must_be_https(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_BASE_URL", "https://gateway.example/openrouter/v1/")
+    settings = Settings(_env_file=None, database_url="postgresql://x@localhost/x")
+    assert settings.openrouter_api_base_url == "https://gateway.example/openrouter/v1"
+    monkeypatch.setenv("OPENROUTER_API_BASE_URL", "http://openrouter.ai/api/v1")
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, database_url="postgresql://x@localhost/x")

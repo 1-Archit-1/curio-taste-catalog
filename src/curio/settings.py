@@ -1,10 +1,29 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from curio.clients.tmdb import DEFAULT_BASE_URL as TMDB_DEFAULT_BASE_URL
+
 SIMKL_CALLBACK_PATH = "/api/simkl/callback"
+
+# Settings that compose may pass as empty strings, meaning "use the default".
+_BLANK_MEANS_DEFAULT = frozenset(
+    {
+        "llm_default_model_gemini",
+        "llm_default_model_openai",
+        "llm_default_model_anthropic",
+        "llm_default_model_openrouter",
+        "gemini_api_base_url",
+        "openai_api_base_url",
+        "anthropic_api_base_url",
+        "openrouter_api_base_url",
+        "llm_timeout_seconds",
+        "tmdb_api_base_url",
+        "compile_cooldown_seconds",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -33,6 +52,9 @@ class Settings(BaseSettings):
     # the number of worker processes (TMDB asks for roughly 40-50 requests/second per IP).
     tmdb_requests_per_second_total: float = 40.0
     worker_process_count: int = 1
+    # TMDB API base URL, for key tests and every TMDB request. Change it if TMDB moves the API, or
+    # to route through a proxy.
+    tmdb_api_base_url: str = TMDB_DEFAULT_BASE_URL
     tmdb_poster_base_url: str = "https://image.tmdb.org/t/p/w500"
     tmdb_max_pages: int = Field(
         default=5,
@@ -61,6 +83,23 @@ class Settings(BaseSettings):
     # ONNX Runtime intra-op threads per process that embeds.
     embedding_threads: int = Field(default=4, ge=1)
 
+    # LLM providers (#23). The model a user's compile uses is their `users.llm_model`, or else the
+    # default for their provider below.
+    llm_default_model_gemini: str = "gemini-3.5-flash-lite"
+    llm_default_model_openai: str = "gpt-6-luna"
+    llm_default_model_anthropic: str = "claude-haiku-5-5"
+    llm_default_model_openrouter: str = "google/gemini-3.5-flash-lite"
+    llm_timeout_seconds: float = Field(default=60.0, gt=0)
+    # Provider API base URLs, used both to test keys and to call the models. Change them here if a
+    # provider moves an endpoint, or to point at a proxy or gateway.
+    gemini_api_base_url: str = "https://generativelanguage.googleapis.com"
+    openai_api_base_url: str = "https://api.openai.com/v1"
+    anthropic_api_base_url: str = "https://api.anthropic.com"
+    openrouter_api_base_url: str = "https://openrouter.ai/api/v1"
+    # Recipes (#23, ADR 0008 §2). A new compile of a preset starts at least this long after the
+    # previous one was queued.
+    compile_cooldown_seconds: int = Field(default=60, ge=0)
+
     # Process-split sealed-box keypair (ADR 0002):
     # - API processes receive only KEY_PUBLIC_KEY (can encrypt, never decrypt).
     # - Worker processes receive KEY_PRIVATE_KEY (can decrypt).
@@ -81,6 +120,18 @@ class Settings(BaseSettings):
     simkl_client_id: str | None = None
     simkl_client_secret: SecretStr | None = None
     simkl_redirect_uri: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_llm_settings_use_defaults(cls, data: object) -> object:
+        # docker-compose passes unset variables as empty strings; the defaults above apply.
+        if isinstance(data, dict):
+            return {
+                k: v
+                for k, v in data.items()
+                if not (k in _BLANK_MEANS_DEFAULT and isinstance(v, str) and not v.strip())
+            }
+        return data
 
     @field_validator("embedding_model")
     @classmethod
@@ -127,6 +178,30 @@ class Settings(BaseSettings):
             and self.simkl_client_secret.get_secret_value()
             and self.simkl_effective_redirect_uri
         )
+
+    @field_validator(
+        "tmdb_api_base_url",
+        "gemini_api_base_url",
+        "openai_api_base_url",
+        "anthropic_api_base_url",
+        "openrouter_api_base_url",
+    )
+    @classmethod
+    def _base_url_is_https(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme != "https" or not parts.netloc:
+            # Keys travel in headers to these URLs, so they must be HTTPS.
+            raise ValueError("TMDB and LLM API base URLs must be absolute https:// URLs")
+        return value.rstrip("/")
+
+    def llm_default_model(self, provider: str) -> str:
+        """The server's default model for an LLM provider (`gemini`, `openai`, ...)."""
+        return {
+            "gemini": self.llm_default_model_gemini,
+            "openai": self.llm_default_model_openai,
+            "anthropic": self.llm_default_model_anthropic,
+            "openrouter": self.llm_default_model_openrouter,
+        }[provider]
 
     @property
     def tmdb_requests_per_second_per_process(self) -> float:

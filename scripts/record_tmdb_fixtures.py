@@ -21,7 +21,9 @@ from typing import Any
 
 import httpx
 
-BASE_URL = "https://api.themoviedb.org/3"
+from curio.clients.tmdb import DEFAULT_BASE_URL  # noqa: E402
+
+BASE_URL = os.environ.get("TMDB_API_BASE_URL", "").strip() or DEFAULT_BASE_URL
 DEFAULT_OUT = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "tmdb"
 
 
@@ -47,6 +49,25 @@ RECORDINGS = [
     # The two titles in similar_movie_603.json, hydrated by the integration tests.
     Recording("movie_647763.json", "/movie/647763", DETAILS, trim_credits=True),
     Recording("movie_4917.json", "/movie/4917", DETAILS, trim_credits=True),
+    # Name resolution for the recipe compile tests (#23).
+    Recording(
+        "search_movie_bodies.json",
+        "/search/movie",
+        {"query": "Bodies Bodies Bodies", "year": 2022},
+    ),
+    Recording("search_movie_drive.json", "/search/movie", {"query": "Drive"}, 6),
+    Recording(
+        "search_keyword_christmas.json", "/search/keyword", {"query": "christmas", "page": 1}, 5
+    ),
+    Recording(
+        "search_keyword_road_trip.json", "/search/keyword", {"query": "road trip", "page": 1}, 5
+    ),
+    Recording(
+        "search_person_villeneuve.json",
+        "/search/person",
+        {"query": "Denis Villeneuve", "page": 1},
+        3,
+    ),
 ]
 
 

@@ -1,10 +1,13 @@
 """Background job, execution run, and progress event schemas."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+# Must match `jobs_job_kind_check` and `JOB_REGISTRY`.
+JobKind = Literal["regenerate", "compile", "lb_import", "simkl_sync", "simkl_revoke"]
 
 
 class JobOut(BaseModel):

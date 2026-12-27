@@ -18,6 +18,7 @@ from curio.db.models.catalogs import (  # noqa: E402
 )
 from curio.db.models.jobs import Job, Run, RunEvent  # noqa: E402
 from curio.db.models.keys import KeyDecryptAudit, UserApiKey  # noqa: E402
+from curio.db.models.llm import LlmUsage  # noqa: E402
 from curio.db.models.simkl import (  # noqa: E402
     SimklConnection,
     SimklOAuthState,
@@ -39,6 +40,7 @@ __all__ = [
     "ImportIssue",
     "Job",
     "KeyDecryptAudit",
+    "LlmUsage",
     "LoginToken",
     "MediaItem",
     "CatalogPreset",

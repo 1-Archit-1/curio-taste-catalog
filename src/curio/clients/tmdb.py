@@ -23,7 +23,8 @@ from curio.clients.redaction import install_log_redaction
 
 MediaType = Literal["movie", "series"]
 
-BASE_URL = "https://api.themoviedb.org/3"
+# The default for `Settings.tmdb_api_base_url` (`TMDB_API_BASE_URL`), which is what workers use.
+DEFAULT_BASE_URL = "https://api.themoviedb.org/3"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_CAST = 10
 MAX_RETRY_AFTER_SECONDS = 30.0
@@ -55,6 +56,9 @@ class TmdbRef:
     tmdb_id: int
     name: str | None = None
     year: int | None = None
+    # Display and ranking details from list responses. Not part of a ref's identity.
+    poster_path: str | None = field(default=None, compare=False)
+    popularity: float | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -146,7 +150,15 @@ def _runtime(media_type: MediaType, data: dict[str, Any]) -> int | None:
 def _ref(media_type: MediaType, item: dict[str, Any]) -> TmdbRef:
     date = item.get("release_date") if media_type == "movie" else item.get("first_air_date")
     name = item.get("title") if media_type == "movie" else item.get("name")
-    return TmdbRef(media_type, item["id"], name, _year(date))
+    popularity = item.get("popularity")
+    return TmdbRef(
+        media_type,
+        item["id"],
+        name,
+        _year(date),
+        poster_path=item.get("poster_path") or None,
+        popularity=float(popularity) if isinstance(popularity, int | float) else None,
+    )
 
 
 class TmdbClient:
@@ -158,8 +170,10 @@ class TmdbClient:
         http: httpx.AsyncClient | None = None,
         max_retries: int = 3,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        base_url: str = DEFAULT_BASE_URL,
     ) -> None:
         install_log_redaction()
+        self._base_url = base_url.rstrip("/")
         key = api_key.strip()
         self._headers = {"Accept": "application/json"}
         self._params: dict[str, str] = {}
@@ -191,7 +205,7 @@ class TmdbClient:
             await self._limiter.acquire()
             try:
                 resp = await self._http.get(
-                    f"{BASE_URL}{path}", params=query, headers=self._headers
+                    f"{self._base_url}{path}", params=query, headers=self._headers
                 )
             except httpx.TimeoutException:
                 if attempt < self._max_retries:

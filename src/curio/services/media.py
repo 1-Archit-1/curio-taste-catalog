@@ -67,7 +67,7 @@ async def tmdb_client_for_user(
         reason="tmdb hydration",
         private_key=settings.key_private_key,
     )
-    return TmdbClient(key, limiter)
+    return TmdbClient(key, limiter, base_url=settings.tmdb_api_base_url)
 
 
 def get_embedder(settings: Settings) -> LocalEmbedder:

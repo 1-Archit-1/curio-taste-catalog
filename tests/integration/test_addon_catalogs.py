@@ -14,6 +14,7 @@ from curio.db.models.catalogs import (
     PresetTitle,
     WatchHistory,
 )
+from curio.repositories import keys as keys_repo
 from curio.seed import seed_demo
 from curio.services import catalogs as catalogs_service
 from curio.services import users as users_service
@@ -647,6 +648,14 @@ async def test_patch_preset_partial_update_preserves_omitted_fields(
     provisioned = await users_service.create_user_with_login_token(
         session, username="patch_preset_u"
     )
+    for key_type in ("tmdb", "gemini"):  # a prompt queues a compile, which needs both
+        await keys_repo.upsert_api_key(
+            session,
+            user_id=provisioned.user.id,
+            key_type=key_type,
+            encrypted_key=b"sealed",
+            last4="1234",
+        )
     await _login(client, provisioned.login_token)
 
     create_resp = await client.post(

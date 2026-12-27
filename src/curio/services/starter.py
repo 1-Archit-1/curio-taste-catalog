@@ -73,7 +73,7 @@ async def run_starter_pipeline(
     excluded_rows = await catalogs_repo.list_excluded_titles(session, user_id=job.user_id)
     excluded_keys = {(row.media_type, row.tmdb_id) for row in excluded_rows}
     pool: dict[tuple[str, int], MediaItem] = {}
-    async with TmdbClient(tmdb_key, rate_limiter) as client:
+    async with TmdbClient(tmdb_key, rate_limiter, base_url=settings.tmdb_api_base_url) as client:
         await emit_step(
             "recommendations",
             f"Fetching TMDB recommendations from {len(seeds)} seed titles",
