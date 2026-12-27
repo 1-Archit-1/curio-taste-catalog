@@ -1,0 +1,156 @@
+.panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--surface-alt), var(--surface) 70%);
+  padding: 14px 16px 16px;
+  margin-bottom: 18px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.heading h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.note {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.failed {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  color: var(--err);
+}
+
+.lines {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px 16px;
+  margin: 0;
+  font-size: 0.88rem;
+  transition: opacity 120ms;
+}
+
+.panel[aria-busy="true"] .lines {
+  opacity: 0.6;
+}
+
+.lines dt {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding-top: 3px;
+}
+
+.lines dd {
+  margin: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.feel {
+  font-style: italic;
+}
+
+.seeds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.seed {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 220px;
+  max-width: 320px;
+}
+
+.seedMain {
+  display: flex;
+  gap: 10px;
+}
+
+.seedPoster {
+  width: 42px;
+  height: 63px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--surface-alt);
+  flex-shrink: 0;
+}
+
+.seedText {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.seedName {
+  font-weight: 600;
+}
+
+.alternatives {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.alternative {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text);
+  padding: 4px;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.alternative:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.alternative img,
+.altBlank {
+  width: 24px;
+  height: 36px;
+  border-radius: 3px;
+  object-fit: cover;
+  background: var(--surface-alt);
+}

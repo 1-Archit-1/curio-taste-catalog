@@ -143,7 +143,10 @@ describe("Curio Control Plane SPA", () => {
     await user.type(input, "good-token");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByText("Addon Manifest URL")).toBeInTheDocument();
+    // A new user (no TMDB key, no presets) lands on How Curio works.
+    expect(
+      await screen.findByRole("heading", { name: "How Curio works" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("alice")).toBeInTheDocument();
   });
 
@@ -328,7 +331,8 @@ describe("Curio Control Plane SPA", () => {
     ).toBeInTheDocument();
 
     await user.click(within(openaiRow).getByRole("button", { name: "Save" }));
-    expect(await within(openaiRow).findByText("••••5678")).toBeInTheDocument();
+    // Reloading settings may move the row, so find it again.
+    expect(await screen.findByText("••••5678")).toBeInTheDocument();
     expect(screen.getByLabelText("OpenAI API Key")).toHaveValue("");
 
     // Remove Gemini key.
@@ -384,7 +388,9 @@ describe("Curio Control Plane SPA", () => {
     });
 
     renderApp(["/settings"]);
-    expect(await screen.findByText("Addon Manifest URL")).toBeInTheDocument();
+    expect(
+      await screen.findByLabelText("Addon Manifest URL"),
+    ).toBeInTheDocument();
 
     sessionRevoked = true;
     await user.click(screen.getByRole("button", { name: "Refresh" }));

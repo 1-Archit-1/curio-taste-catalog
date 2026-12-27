@@ -29,22 +29,6 @@
   font-family: var(--mono);
 }
 
-.badge {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-family: var(--mono);
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  font-weight: 400;
-}
-
-.badgeOk {
-  color: var(--ok);
-  border-color: var(--ok);
-}
-
 .auditHeader {
   display: flex;
   justify-content: space-between;
@@ -62,4 +46,68 @@
 
 .alignEnd {
   align-self: flex-end;
+}
+
+.keyGroup {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  padding: 14px 16px 6px;
+  margin-bottom: 14px;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.groupHeader h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.groupText {
+  margin: 4px 0 12px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.prefs {
+  margin-bottom: 4px;
+}
+
+.pausedReason {
+  margin: 0 0 8px;
+  color: var(--err);
+  font-size: 0.84rem;
+}
+
+.otherKeys {
+  border-top: 1px solid var(--border);
+  padding: 10px 0 4px;
+}
+
+.otherKeys summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.86rem;
+  margin-bottom: 4px;
+}
+
+.otherKeys summary:hover {
+  color: var(--text);
+}
+
+.trust {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.5;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.trust strong {
+  color: var(--text);
+  font-weight: 600;
 }

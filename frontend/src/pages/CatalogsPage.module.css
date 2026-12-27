@@ -1,213 +1,180 @@
-.slotList {
+/* Catalog slots: one column per media type. */
+.slotColumns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 8px 28px;
+}
+
+.slotColumn {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+}
+
+.columnTitle {
+  margin: 0 0 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
 }
 
 .slotRow {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
   gap: 12px;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
 }
 
-.slotRow:first-child {
-  border-top: none;
-  padding-top: 4px;
-}
-
-.slotInfo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.slotRow:last-child {
+  border-bottom: none;
 }
 
 .slotName {
-  font-weight: 600;
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 
-.badge {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-family: var(--mono);
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
+.slotRow select {
+  width: 55%;
+  max-width: 240px;
+}
+
+.slotRow select.unassigned {
   color: var(--muted);
 }
 
-.badgeActive {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.badgeVeto {
-  color: var(--warn-text);
-  border-color: var(--warn);
-}
-
-.presetForm {
+/* Catalog presets list. */
+.cardHeader {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: flex-end;
-  margin-bottom: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 .presetList {
-  display: flex;
-  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
 }
 
 .presetRow {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-}
-
-.presetRow:first-child {
-  border-top: none;
-}
-
-.presetMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.presetNameBtn {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--text);
-  font-size: 0.96rem;
-  font-weight: 600;
-  cursor: pointer;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
   text-align: left;
-}
-
-.presetNameBtn:hover {
-  color: var(--accent);
-}
-
-.presetSelected {
-  color: var(--accent);
-}
-
-.muted {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.undoBanner {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  background: var(--warn-bg);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius);
-  padding: 10px 14px;
-  margin-bottom: 14px;
-  font-size: 0.9rem;
-}
-
-.titleGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 14px;
-}
-
-.titleCard {
-  display: flex;
-  gap: 12px;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
+  padding: 12px 14px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
 }
 
-.titleVetoed {
-  opacity: 0.65;
+.presetRow:hover {
+  border-color: #3a4656;
 }
 
-.poster {
-  width: 72px;
-  height: 108px;
-  object-fit: cover;
-  border-radius: 4px;
-  flex-shrink: 0;
-  background: var(--surface);
+.presetSelected,
+.presetSelected:hover {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--accent-bg), var(--surface-alt));
 }
 
-.titleBody {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.titleName {
-  font-weight: 600;
-  font-size: 0.95rem;
-}
-
-.titleSub {
+.presetTop {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 0.82rem;
-  color: var(--muted);
+  align-items: center;
+  gap: 6px;
 }
 
-.titleDesc {
-  font-size: 0.84rem;
+.presetName {
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+.presetPrompt {
+  font-size: 0.82rem;
   color: var(--muted);
-  margin: 0;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.titleActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.presetSlots {
+  font-size: 0.74rem;
+  color: var(--muted);
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
-.titlesHeader {
+.emptyPresets {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  text-align: center;
+}
+
+.emptyPresets p {
+  margin: 0 0 4px;
+}
+
+/* Selected preset. */
+.detailHeader {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
-  align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
-.titlesHeader h2 {
-  margin: 0;
+.detailHeader .detailTitle {
+  margin: 0 0 4px;
+  font-size: 1.2rem;
 }
 
+.detailMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.prompt {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 0.95rem;
+}
+
+.confirmText {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* Latest Regenerate run. */
 .jobBox {
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 12px 14px;
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 
 .jobHeader {
@@ -221,16 +188,6 @@
 .jobTitle {
   font-size: 0.88rem;
   font-weight: 600;
-}
-
-.badgeOk {
-  color: var(--ok);
-  border-color: var(--ok);
-}
-
-.badgeErr {
-  color: var(--err);
-  border-color: var(--err);
 }
 
 .jobError {

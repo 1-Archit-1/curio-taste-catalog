@@ -14,7 +14,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (!loading && user) {
-    return <Navigate to="/settings" replace />;
+    return <Navigate to="/" replace />;
   }
 
   async function handleSubmit(ev: FormEvent<HTMLFormElement>) {
@@ -32,7 +32,7 @@ export function LoginPage() {
       if (result.ok) {
         setToken("");
         setStatus({ text: "", kind: "" });
-        navigate("/settings", { replace: true });
+        navigate("/", { replace: true });
       } else {
         setStatus({ text: result.detail, kind: "err" });
       }

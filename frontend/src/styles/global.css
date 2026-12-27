@@ -11,7 +11,7 @@ body {
 }
 
 .container {
-  max-width: 920px;
+  max-width: 1000px;
   margin: 0 auto;
   padding: 24px 16px 64px;
 }
@@ -63,6 +63,7 @@ body {
 input[type="text"],
 input[type="password"],
 input[type="number"],
+textarea,
 select {
   background: var(--surface-alt);
   color: var(--text);
@@ -155,4 +156,171 @@ td {
 th {
   color: var(--muted);
   font-weight: 600;
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input:disabled,
+textarea:disabled,
+select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.btn.small {
+  padding: 4px 9px;
+  font-size: 0.8rem;
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* Status badges, shared by every page. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.badge-ok {
+  color: var(--ok);
+  border-color: rgba(63, 185, 80, 0.45);
+  background: var(--ok-bg);
+}
+
+.badge-err {
+  color: var(--err);
+  border-color: rgba(248, 81, 73, 0.45);
+  background: var(--err-bg);
+}
+
+.badge-warn {
+  color: var(--warn-text);
+  border-color: rgba(210, 153, 34, 0.45);
+  background: var(--warn-bg);
+}
+
+.badge-active {
+  color: var(--accent);
+  border-color: rgba(88, 166, 255, 0.45);
+  background: var(--accent-bg);
+}
+
+.badge-accent {
+  color: var(--accent);
+  border-color: rgba(88, 166, 255, 0.45);
+  background: var(--accent-bg);
+}
+
+.badge-active::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* Chips: removable recipe items. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 999px;
+  padding: 2px 4px 2px 10px;
+  font-size: 0.82rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.chip:not(:has(.chip-remove)) {
+  padding-right: 10px;
+}
+
+.chip-only {
+  border-color: rgba(88, 166, 255, 0.5);
+  background: var(--accent-bg);
+}
+
+.chip-never {
+  border-color: rgba(248, 81, 73, 0.5);
+  background: var(--err-bg);
+  text-decoration: line-through;
+  text-decoration-color: rgba(248, 81, 73, 0.6);
+}
+
+.chip-prefer {
+  border-color: rgba(163, 113, 247, 0.5);
+  background: var(--prefer-bg);
+}
+
+.chip-remove {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0 5px;
+  border-radius: 50%;
+}
+
+.chip-remove:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
