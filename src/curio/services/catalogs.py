@@ -389,6 +389,14 @@ async def list_preset_titles(
     )
 
 
+async def count_remaining_titles(
+    session: AsyncSession, *, user_id: UUID, preset_ids: Sequence[UUID]
+) -> dict[UUID, int]:
+    return await catalogs_repo.count_remaining_titles(
+        session, user_id=user_id, preset_ids=preset_ids
+    )
+
+
 async def query_slot_catalog(
     session: AsyncSession,
     *,
@@ -414,18 +422,22 @@ async def upsert_veto(
     media_type: str,
     tmdb_id: int,
     kind: str,
+    low_pool_threshold: int,
 ) -> Veto:
+    """Veto a title, then refill the user's presets in a slot that run low because of it."""
     if kind not in VALID_VETO_KINDS:
         raise ValueError(f"invalid veto kind '{kind}'")
     if not await catalogs_repo.media_item_exists(session, media_type=media_type, tmdb_id=tmdb_id):
         raise LookupError(f"media item '{media_type}/{tmdb_id}' not found")
-    return await catalogs_repo.upsert_veto(
+    veto = await catalogs_repo.upsert_veto(
         session,
         user_id=user_id,
         media_type=media_type,
         tmdb_id=tmdb_id,
         kind=kind,
     )
+    await jobs_service.refill_low_pools(session, user_id=user_id, threshold=low_pool_threshold)
+    return veto
 
 
 async def delete_veto(

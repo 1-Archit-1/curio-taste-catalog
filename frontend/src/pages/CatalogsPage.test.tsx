@@ -116,6 +116,33 @@ describe("CatalogsPage", () => {
     expect(api.sent("DELETE", "/api/vetoes/movie/603")).toHaveLength(1);
   });
 
+  it("shows remaining titles and when an exhausted preset refills again", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi({
+      presets: [
+        makePreset({
+          remaining_count: 12,
+          exhausted: true,
+          exhausted_until: "2026-12-03T12:00:00Z",
+        }),
+      ],
+      titles: { [PRESET_ID]: [makeTitle()] },
+    });
+    renderCatalogs(api);
+    expect(await screen.findByText("1 titles · 12 remaining")).toBeVisible();
+    const row = screen.getByRole("button", { pressed: true });
+    expect(within(row).getByText("Out of new titles")).toBeInTheDocument();
+    expect(
+      screen.getByText(/automatic refills wait until Dec 3\./),
+    ).toBeInTheDocument();
+    // A veto changes what remains, so the presets are read again.
+    const before = api.sent("GET", "/api/presets").length;
+    await user.click(screen.getByRole("button", { name: "Seen" }));
+    await waitFor(() =>
+      expect(api.sent("GET", "/api/presets").length).toBeGreaterThan(before),
+    );
+  });
+
   it("lets a TMDB-only user regenerate a blank-prompt preset but not write a prompt", async () => {
     const user = userEvent.setup();
     const api = createFakeApi({ presets: [makePreset()], settings: TMDB_ONLY });

@@ -381,7 +381,22 @@ async def get_audit_log(
     )
 
 
-def _preset_to_out(preset: catalogs_service.CatalogPreset) -> PresetOut:
+async def _presets_out(
+    session: AsyncSession, presets: list[catalogs_service.CatalogPreset]
+) -> list[PresetOut]:
+    if not presets:
+        return []
+    remaining = await catalogs_service.count_remaining_titles(
+        session, user_id=presets[0].user_id, preset_ids=[p.id for p in presets]
+    )
+    return [_preset_to_out(p, remaining_count=remaining.get(p.id, 0)) for p in presets]
+
+
+async def _preset_out(session: AsyncSession, preset: catalogs_service.CatalogPreset) -> PresetOut:
+    return (await _presets_out(session, [preset]))[0]
+
+
+def _preset_to_out(preset: catalogs_service.CatalogPreset, *, remaining_count: int) -> PresetOut:
     return PresetOut(
         id=preset.id,
         name=preset.name,
@@ -393,6 +408,9 @@ def _preset_to_out(preset: catalogs_service.CatalogPreset) -> PresetOut:
         recipe_status=cast(RecipeStatus | None, preset.recipe_status),
         recipe_error=preset.recipe_error,
         recipe_edited=preset.recipe_edited,
+        remaining_count=remaining_count,
+        exhausted=preset.exhausted_streak > 0,
+        exhausted_until=preset.exhausted_until,
         created_at=preset.created_at,
         updated_at=preset.updated_at,
     )
@@ -444,7 +462,7 @@ async def assign_slot(
 @router.get("/presets")
 async def list_presets(user: CurrentUser, session: DbSession) -> PresetListResponse:
     presets = await catalogs_service.list_presets(session, user_id=user.id)
-    return PresetListResponse(presets=[_preset_to_out(p) for p in presets])
+    return PresetListResponse(presets=await _presets_out(session, presets))
 
 
 _PRESET_ERRORS: tuple[type[Exception], ...] = (
@@ -492,7 +510,7 @@ async def create_preset(
         raise _preset_error(exc) from exc
     # Commit before responding, so a client that follows the compile job finds it.
     await session.commit()
-    return _preset_to_out(preset)
+    return await _preset_out(session, preset)
 
 
 @router.patch("/presets/{preset_id}")
@@ -521,7 +539,7 @@ async def update_preset(
             detail="Preset not found.",
         )
     await session.commit()
-    return _preset_to_out(preset)
+    return await _preset_out(session, preset)
 
 
 @router.post("/presets/{preset_id}/compile", status_code=status.HTTP_202_ACCEPTED)
@@ -553,7 +571,7 @@ async def compile_preset(
     preset, job = result
     await session.commit()
     return PresetCompileResponse(
-        preset=_preset_to_out(preset), job_id=job.id if job is not None else None
+        preset=await _preset_out(session, preset), job_id=job.id if job is not None else None
     )
 
 
@@ -574,7 +592,7 @@ async def set_preset_recipe(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Preset not found.",
         )
-    return _preset_to_out(preset)
+    return await _preset_out(session, preset)
 
 
 @router.delete("/presets/{preset_id}")
@@ -649,6 +667,7 @@ async def upsert_veto(
     payload: VetoRequest,
     user: CurrentUser,
     session: DbSession,
+    settings: AppSettings,
 ) -> VetoOut:
     try:
         veto = await catalogs_service.upsert_veto(
@@ -657,6 +676,7 @@ async def upsert_veto(
             media_type=media_type,
             tmdb_id=tmdb_id,
             kind=payload.kind,
+            low_pool_threshold=settings.low_pool_threshold,
         )
     except LookupError as exc:
         raise HTTPException(
@@ -1139,6 +1159,9 @@ async def refresh_source(
             source_id=source_id,
             user_id=user.id,
             settings=settings,
+            on_history_changed=lambda s, user_id: jobs_service.refill_low_pools(
+                s, user_id=user_id, threshold=settings.low_pool_threshold
+            ),
         )
     except sources_service.SourceNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from None

@@ -87,7 +87,7 @@ The prompt type decides how much of the pool each source supplies. A source with
 
 The filters decide what's allowed, TMDB decides what's considered, and the mood text helps decide the order. TMDB can't search by vector, so the embedding ranks the pool and doesn't find titles itself. Searching Curio's own cache by vector is planned for later.
 
-This **baseline** pipeline calls no chat LLM, so it needs only your TMDB key. It also refills presets automatically when they run low, for example after you watch or veto titles. If a run stops finding new titles, the preset is marked **exhausted** (shown as "Out of new titles") and automatic refills pause until you change the prompt.
+This **baseline** pipeline calls no chat LLM, so it needs only your TMDB key. It also refills presets automatically when they run low, for example after you watch or veto titles. If a run stops finding new titles, the preset is marked **exhausted** (shown as "Out of new titles") and automatic refills wait a day before trying again, then longer each time, up to 30 days. A run that finds new titles, or a change to the prompt, ends the wait.
 
 ### 6. Your app shows the catalogs (Built)
 

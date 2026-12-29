@@ -77,7 +77,7 @@ The short "feel" part of a recipe, matched against title embeddings. Shown to us
 _Avoid_: Vibe, description
 
 **Exhausted**:
-The state of a preset whose refills stopped finding new titles. Shown to users as "Out of new titles".
+The state of a preset whose last run found too few titles it hadn't shown before. Automatic refills wait, longer after each such run, until a run finds enough or the recipe changes. Shown to users as "Out of new titles".
 
 ## Generation
 

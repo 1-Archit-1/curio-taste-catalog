@@ -68,7 +68,7 @@ The prompt type selects a weight set. The embedding model, the embedded text and
 
 ### 7. Exhausted presets
 
-If a run adds fewer than a configured number of new titles, the preset is marked **exhausted** and low-pool regeneration stops until its prompt or recipe changes. Manual Regenerate still works.
+If a run adds fewer than a configured number of new titles (titles that weren't in the preset before), the preset is marked **exhausted**. Low-pool regeneration then backs off instead of stopping: it waits a base interval (a day), doubled after each such run in a row, up to a cap (30 days). A pool can grow again without a prompt change (new releases, Inspiration ratings, a shifted taste), so a permanent stop would leave the preset stale, while retrying on every veto or sync would rerun a narrow recipe for nothing. A productive run, or a new recipe (compile, hand edit, cleared prompt), clears the state. Manual Regenerate always runs, and an unproductive one counts toward the backoff.
 
 ### 8. Keys and pauses
 

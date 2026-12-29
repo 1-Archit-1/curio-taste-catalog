@@ -42,7 +42,24 @@ function recipeBadge(preset: PresetOut) {
   if (!preset.recipe) {
     return <span className="badge badge-warn">Prompt not read</span>;
   }
+  if (preset.exhausted) {
+    return <span className="badge badge-warn">Out of new titles</span>;
+  }
   return null;
+}
+
+function exhaustedNotice(preset: PresetOut): string {
+  const until = preset.exhausted_until
+    ? new Date(preset.exhausted_until).toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+      })
+    : null;
+  return (
+    "Out of new titles. The last run found no titles this preset hadn't " +
+    `shown before, so automatic refills wait${until ? ` until ${until}` : ""}. ` +
+    "Regenerate still works, and changing the prompt starts afresh."
+  );
 }
 
 function jobBadgeClass(status: string, active: boolean): string {
@@ -177,6 +194,8 @@ export function CatalogsPage() {
       setActiveJob(job);
       if (job.status === "succeeded") {
         setTitlesReloadKey((k) => k + 1);
+        // Remaining titles and "Out of new titles" change with the new titles.
+        void refreshPresets();
       } else if (job.status === "paused") {
         // Refresh settings so the paused-key notice appears at once.
         void refreshSettings();
@@ -466,7 +485,9 @@ export function CatalogsPage() {
 
           <PresetTitles
             presetId={selectedPreset.id}
+            remainingCount={selectedPreset.remaining_count}
             reloadKey={titlesReloadKey}
+            onVetoChange={() => void refreshPresets()}
             action={
               <button
                 className="btn primary"
@@ -489,6 +510,12 @@ export function CatalogsPage() {
                 {gate.regenerateBlocked && (
                   <Link to="/settings">Open Settings</Link>
                 )}
+              </div>
+            )}
+
+            {selectedPreset.exhausted && (
+              <div className="notice" role="status">
+                {exhaustedNotice(selectedPreset)}
               </div>
             )}
 

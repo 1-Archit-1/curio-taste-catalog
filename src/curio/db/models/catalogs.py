@@ -119,6 +119,7 @@ class CatalogPreset(Base):
             "recipe_status IS DISTINCT FROM 'ready' OR recipe IS NOT NULL",
             name="catalog_presets_ready_recipe_check",
         ),
+        CheckConstraint("exhausted_streak >= 0", name="catalog_presets_exhausted_streak_check"),
         # The linked Pick list is one of the user's own subscriptions, so unsubscribing clears it.
         # The role (`pick_list`) is checked in `services/catalogs.py`; changing a source's role
         # away from `pick_list` clears the link in `services/sources.py`.
@@ -154,6 +155,11 @@ class CatalogPreset(Base):
     # True after a hand edit. Hand edits survive prompt edits until the user recompiles.
     recipe_edited: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     pick_list_source_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
+    # Exhausted ("Out of new titles", ADR 0008 §7): runs in a row that added too few new titles.
+    # 0 means not exhausted. Automatic refills wait until `exhausted_until`, which backs off with
+    # each such run. A productive run or a new recipe resets both.
+    exhausted_streak: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    exhausted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

@@ -36,8 +36,12 @@ const VETO_LABELS: Record<VetoKind, string> = {
 
 export interface PresetTitlesProps {
   presetId: string;
+  /** Titles that can still be served: not watched, dropped or vetoed. */
+  remainingCount: number;
   /** Changing it reloads the titles (after a Regenerate finishes). */
   reloadKey: number;
+  /** Called after a veto is saved or undone, which changes `remainingCount`. */
+  onVetoChange?: () => void;
   /** Shown at the right of the header: the Regenerate button. */
   action?: ReactNode;
   /** Shown under the header: notices and the latest run. */
@@ -46,7 +50,9 @@ export interface PresetTitlesProps {
 
 export function PresetTitles({
   presetId,
+  remainingCount,
   reloadKey,
+  onVetoChange,
   action,
   children,
 }: PresetTitlesProps) {
@@ -83,6 +89,7 @@ export function PresetTitles({
     setTitles((prev) =>
       prev.map((t) => (sameTitle(t, title) ? { ...t, veto_kind: kind } : t)),
     );
+    onVetoChange?.();
   }
 
   async function handleVeto(title: PresetTitleOut, kind: VetoKind) {
@@ -149,7 +156,9 @@ export function PresetTitles({
         <div className={styles.heading}>
           <h3>Preset titles</h3>
           {titles.length > 0 && (
-            <span className="muted">{titles.length} titles</span>
+            <span className="muted">
+              {titles.length} titles · {remainingCount} remaining
+            </span>
           )}
         </div>
         {action}
@@ -157,7 +166,9 @@ export function PresetTitles({
       <p className={styles.hint}>
         What this catalog shows in your addon app. Regenerating picks a fresh
         set that fits the prompt and your taste. A narrow prompt can give fewer
-        titles rather than filling up with ones that don&apos;t fit.
+        titles rather than filling up with ones that don&apos;t fit. Titles you
+        watch, or mark Seen or Not for me, drop out, and a preset in a catalog
+        slot refills by itself when few remain.
       </p>
       {children}
 

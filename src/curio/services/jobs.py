@@ -195,7 +195,7 @@ async def _run_baseline_pipeline(ctx: JobContext) -> StepEvent | None:
 async def _run_lb_import(ctx: JobContext) -> StepEvent | None:
     """Import an uploaded Letterboxd export. The stored upload is removed when the job ends."""
     try:
-        return await sources_service.run_lb_import_job(
+        result = await sources_service.run_lb_import_job(
             ctx.session,
             session_factory=ctx.session_factory,
             settings=ctx.settings,
@@ -205,12 +205,16 @@ async def _run_lb_import(ctx: JobContext) -> StepEvent | None:
         )
     except (LetterboxdError, sources_service.ImportJobInputError) as exc:
         raise PermanentJobError(str(exc)) from exc
+    await refill_low_pools(
+        ctx.session, user_id=ctx.job.user_id, threshold=ctx.settings.low_pool_threshold
+    )
+    return result
 
 
 async def _run_simkl_sync(ctx: JobContext) -> StepEvent | None:
     """Pull the user's Simkl library. A rejected grant pauses the job (`SimklAuthError`)."""
     try:
-        return await simkl_sync.run_sync_job(
+        result = await simkl_sync.run_sync_job(
             ctx.session,
             session_factory=ctx.session_factory,
             settings=ctx.settings,
@@ -221,6 +225,11 @@ async def _run_simkl_sync(ctx: JobContext) -> StepEvent | None:
         if exc.permanent:
             raise PermanentJobError(str(exc)) from exc
         raise
+    if result is not None:  # `None`: nothing was synced (no connection, or a newer grant)
+        await refill_low_pools(
+            ctx.session, user_id=ctx.job.user_id, threshold=ctx.settings.low_pool_threshold
+        )
+    return result
 
 
 async def _run_simkl_revoke(ctx: JobContext) -> StepEvent | None:
@@ -427,6 +436,37 @@ async def regenerate_after_recipe_change(
         )
     except (DuplicateJobError, MissingRequiredKeysError, KeyPausedError, RecipeNotReadyError):
         return None
+
+
+async def refill_low_pools(session: AsyncSession, *, user_id: UUID, threshold: int) -> list[Job]:
+    """Queue a `low_pool` regenerate for each of the user's presets in a catalog slot that has
+    fewer than `threshold` remaining titles. Call it after the user's watch history or vetoes
+    change (a sync, an import, an RSS poll or a veto); the jobs commit with the caller's session.
+
+    Skipped, not an error, for an exhausted preset until its `exhausted_until`, a preset with no
+    recipe, one with an active regenerate, and when the TMDB key is missing or paused.
+    """
+    slotted = await catalogs_repo.list_slotted_preset_ids(session, user_id=user_id)
+    if not slotted:
+        return []
+    remaining = await catalogs_repo.count_remaining_titles(
+        session, user_id=user_id, preset_ids=sorted(slotted, key=str)
+    )
+    now = datetime.now(UTC)
+    queued: list[Job] = []
+    for preset in await catalogs_repo.list_presets(session, user_id=user_id):
+        if preset.id not in slotted or remaining.get(preset.id, 0) >= threshold:
+            continue
+        if preset.exhausted_until is not None and preset.exhausted_until > now:
+            continue
+        try:
+            job = await enqueue_regenerate_job(
+                session, user_id=user_id, preset_id=preset.id, trigger="low_pool"
+            )
+        except (DuplicateJobError, MissingRequiredKeysError, KeyPausedError, RecipeNotReadyError):
+            continue
+        queued.append(job)
+    return queued
 
 
 async def enqueue_compile_job(

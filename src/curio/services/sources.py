@@ -61,6 +61,9 @@ _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
 
 EmitStep = Callable[[str, str, dict[str, Any] | None], Awaitable[None]]
+# Called with the session and a user whose watch history an RSS refresh just resynced, before the
+# session commits. Callers pass `jobs.refill_low_pools`, which this module can't import.
+HistoryChanged = Callable[[AsyncSession, UUID], Awaitable[object]]
 
 
 class SourceNotFoundError(LookupError):
@@ -525,6 +528,7 @@ async def ingest_rss_feed(
     feed: LetterboxdRssFeed,
     settings: Settings,
     extra_user_ids: Iterable[UUID] = (),
+    on_history_changed: HistoryChanged | None = None,
 ) -> Source:
     """Store a feed's entries and sync the watch history of every `self` subscriber.
 
@@ -567,7 +571,11 @@ async def ingest_rss_feed(
         next_refresh_at=_next_refresh_at(settings),
     )
     self_users = await sources_repo.list_self_user_ids_for_source(session, source_id=source.id)
-    await _resync_users(session, [*self_users, *extra_user_ids])
+    resynced = sorted({*self_users, *extra_user_ids}, key=str)
+    await _resync_users(session, resynced)
+    if on_history_changed is not None:
+        for user_id in resynced:
+            await on_history_changed(session, user_id)
     return updated
 
 
@@ -618,6 +626,7 @@ async def refresh_rss_source(
     user_id: UUID,
     settings: Settings,
     lb_client: LetterboxdClient | None = None,
+    on_history_changed: HistoryChanged | None = None,
 ) -> SourceSummary:
     """Refresh a public `lb_diary_rss` source now and sync every `self` subscriber."""
     pair = await sources_repo.get_user_source(session, user_id=user_id, source_id=source_id)
@@ -636,7 +645,13 @@ async def refresh_rss_source(
         # The route turns this into an error response, which rolls back the request's session.
         await record_source_error(session_factory, source_id=source.id, error=str(exc))
         raise
-    updated = await ingest_rss_feed(session, source=source, feed=feed, settings=settings)
+    updated = await ingest_rss_feed(
+        session,
+        source=source,
+        feed=feed,
+        settings=settings,
+        on_history_changed=on_history_changed,
+    )
     return SourceSummary(source=updated, user_source=user_source)
 
 
@@ -647,6 +662,7 @@ async def _poll_source(
     source_id: UUID,
     username: str,
     settings: Settings,
+    on_history_changed: HistoryChanged | None,
 ) -> None:
     try:
         feed = await client.fetch_rss(username)
@@ -654,7 +670,13 @@ async def _poll_source(
             source = await sources_repo.get_source_by_id(session, source_id)
             if source is None:
                 return  # deleted since it was claimed
-            await ingest_rss_feed(session, source=source, feed=feed, settings=settings)
+            await ingest_rss_feed(
+                session,
+                source=source,
+                feed=feed,
+                settings=settings,
+                on_history_changed=on_history_changed,
+            )
             await session.commit()
     except LetterboxdError as exc:
         error = str(exc)
@@ -672,6 +694,7 @@ async def poll_due_rss_sources(
     settings: Settings,
     max_sources: int,
     lb_client: LetterboxdClient | None = None,
+    on_history_changed: HistoryChanged | None = None,
 ) -> int:
     """Refresh up to `max_sources` due public RSS sources. Returns how many were claimed.
 
@@ -694,7 +717,12 @@ async def poll_due_rss_sources(
             claimed += 1
             client = client or LetterboxdClient()
             await _poll_source(
-                session_factory, client, source_id=source_id, username=username, settings=settings
+                session_factory,
+                client,
+                source_id=source_id,
+                username=username,
+                settings=settings,
+                on_history_changed=on_history_changed,
             )
     finally:
         if client is not None and lb_client is None:
