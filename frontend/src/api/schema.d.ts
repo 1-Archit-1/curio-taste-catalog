@@ -962,6 +962,13 @@ export interface components {
              */
             created_at: string;
             /**
+             * Exhausted
+             * @default false
+             */
+            exhausted: boolean;
+            /** Exhausted Until */
+            exhausted_until?: string | null;
+            /**
              * Id
              * Format: uuid
              */
@@ -989,6 +996,11 @@ export interface components {
             recipe_error?: string | null;
             /** Recipe Status */
             recipe_status?: ("compiling" | "ready" | "failed") | null;
+            /**
+             * Remaining Count
+             * @default 0
+             */
+            remaining_count: number;
             /**
              * Updated At
              * Format: date-time

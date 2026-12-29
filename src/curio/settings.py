@@ -39,6 +39,10 @@ _BLANK_MEANS_DEFAULT = frozenset(
         "baseline_disliked_limit",
         "baseline_taste_rec_seeds",
         "baseline_inspiration_min_rating",
+        "low_pool_threshold",
+        "exhausted_min_new_titles",
+        "exhausted_backoff_hours",
+        "exhausted_backoff_max_hours",
     }
 )
 
@@ -148,6 +152,16 @@ class Settings(BaseSettings):
     baseline_taste_rec_seeds: int = Field(default=5, ge=1, le=50)
     # Inspiration sources add titles they rated at least this (0-10) to the pool.
     baseline_inspiration_min_rating: float = Field(default=8.0, ge=0, le=10)
+    # Pool depletion (#7). A preset in a catalog slot with fewer remaining titles than this is
+    # refilled automatically (trigger `low_pool`) after a sync, an import, an RSS poll or a veto.
+    low_pool_threshold: int = Field(default=25, ge=0, le=50)
+    # A run that adds fewer titles than this that weren't in the preset before marks the preset
+    # exhausted ("Out of new titles"). Its automatic refills then wait `exhausted_backoff_hours`,
+    # doubling with each such run in a row, up to `exhausted_backoff_max_hours`. The default 1 means
+    # only a run that finds nothing new counts.
+    exhausted_min_new_titles: int = Field(default=1, ge=0, le=50)
+    exhausted_backoff_hours: float = Field(default=24.0, gt=0)
+    exhausted_backoff_max_hours: float = Field(default=720.0, gt=0)
 
     # Process-split sealed-box keypair (ADR 0002):
     # - API processes receive only KEY_PUBLIC_KEY (can encrypt, never decrypt).

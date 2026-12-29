@@ -257,10 +257,20 @@ async def test_zero_leakage_of_excluded_titles(
     await session.flush()
 
     await catalogs_service.upsert_veto(
-        session, user_id=user.id, media_type="movie", tmdb_id=8000003, kind="seen"
+        session,
+        user_id=user.id,
+        media_type="movie",
+        tmdb_id=8000003,
+        kind="seen",
+        low_pool_threshold=0,
     )
     await catalogs_service.upsert_veto(
-        session, user_id=user.id, media_type="movie", tmdb_id=8000004, kind="not_for_me"
+        session,
+        user_id=user.id,
+        media_type="movie",
+        tmdb_id=8000004,
+        kind="not_for_me",
+        low_pool_threshold=0,
     )
 
     resp = await client.get(f"/{user.addon_token}/catalog/movie/curio_movie_1.json")
@@ -279,10 +289,20 @@ async def test_seen_vs_not_for_me_and_anti_taste_views(session: AsyncSession) ->
     await _add_media_item(session, imdb_id="tt7000004", media_type="series", name="Dropped Series")
 
     await catalogs_service.upsert_veto(
-        session, user_id=user.id, media_type="movie", tmdb_id=7000001, kind="seen"
+        session,
+        user_id=user.id,
+        media_type="movie",
+        tmdb_id=7000001,
+        kind="seen",
+        low_pool_threshold=0,
     )
     await catalogs_service.upsert_veto(
-        session, user_id=user.id, media_type="movie", tmdb_id=7000002, kind="not_for_me"
+        session,
+        user_id=user.id,
+        media_type="movie",
+        tmdb_id=7000002,
+        kind="not_for_me",
+        low_pool_threshold=0,
     )
     session.add_all(
         [
@@ -340,7 +360,12 @@ async def test_unveto_preserves_watch_history(
 
     # Veto and then un-veto the watched title
     await catalogs_service.upsert_veto(
-        session, user_id=user.id, media_type="movie", tmdb_id=6000001, kind="seen"
+        session,
+        user_id=user.id,
+        media_type="movie",
+        tmdb_id=6000001,
+        kind="seen",
+        low_pool_threshold=0,
     )
     deleted = await catalogs_service.delete_veto(
         session, user_id=user.id, media_type="movie", tmdb_id=6000001
@@ -389,6 +414,7 @@ async def test_service_validation_errors(session: AsyncSession) -> None:
             media_type="movie",
             tmdb_id=0,
             kind="seen",
+            low_pool_threshold=0,
         )
 
 

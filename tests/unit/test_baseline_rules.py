@@ -1,10 +1,19 @@
-"""Unit tests for the baseline's pure rules: discover filters, pool quotas, disliked weights."""
+"""Unit tests for the baseline's pure rules: discover filters, pool quotas, disliked weights and
+the exhausted backoff."""
+
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from curio.recipes import HardConstraints, TmdbEntity
 from curio.repositories.catalogs import HistoryTitle
-from curio.services.baseline import discover_filters, disliked_weight, source_quotas
+from curio.services.baseline import (
+    discover_filters,
+    disliked_weight,
+    exhaustion_after_run,
+    source_quotas,
+)
+from curio.settings import Settings
 
 
 def test_no_hard_constraints_means_no_discover_query() -> None:
@@ -63,3 +72,30 @@ def test_quotas_give_missing_sources_shares_to_the_others() -> None:
 def test_disliked_weight(reason, rating, weight) -> None:
     title = HistoryTitle(tmdb_id=1, rating=rating, watched_at=None, reason=reason)
     assert disliked_weight(title) == pytest.approx(weight)
+
+
+def _depletion_settings(**overrides: float) -> Settings:
+    return Settings(_env_file=None, database_url="postgresql://unused", **overrides)
+
+
+def test_a_run_with_enough_new_titles_is_not_exhausted() -> None:
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    assert exhaustion_after_run(3, 1, now=now, settings=_depletion_settings()) == (0, None)
+
+
+def test_unproductive_runs_back_off_doubling_up_to_the_cap() -> None:
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    settings = _depletion_settings(exhausted_backoff_hours=24, exhausted_backoff_max_hours=100)
+    waits = []
+    streak = 0
+    for _ in range(4):
+        streak, until = exhaustion_after_run(streak, 0, now=now, settings=settings)
+        assert until is not None
+        waits.append(until - now)
+    assert streak == 4
+    assert waits == [timedelta(hours=h) for h in (24, 48, 96, 100)]
+    # A very long streak still stops at the cap.
+    assert exhaustion_after_run(500, 0, now=now, settings=settings) == (
+        501,
+        now + timedelta(hours=100),
+    )

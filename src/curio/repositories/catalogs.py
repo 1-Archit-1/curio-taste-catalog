@@ -219,6 +219,10 @@ async def update_preset(
     }
     values = {col: val for col, val in supplied.items() if not isinstance(val, UnsetType)}
     values["updated_at"] = func.now()
+    if not isinstance(recipe, UnsetType):
+        # A new recipe gathers a different pool, so it is no longer known to be exhausted.
+        values["exhausted_streak"] = 0
+        values["exhausted_until"] = None
 
     stmt = (
         update(CatalogPreset)
@@ -275,6 +279,21 @@ async def fail_compiling_recipe(
             CatalogPreset.recipe_status == "compiling",
         )
         .values(recipe_status="failed", recipe_error=error, updated_at=func.now())
+    )
+
+
+async def set_exhaustion(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    streak: int,
+    until: datetime | None,
+) -> None:
+    await session.execute(
+        update(CatalogPreset)
+        .where(CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id)
+        .values(exhausted_streak=streak, exhausted_until=until)
     )
 
 
@@ -439,6 +458,73 @@ async def list_preset_titles(
     ]
 
 
+def _is_excluded_preset_title(user_id: UUID) -> ColumnElement[bool]:
+    """Whether the `PresetTitle` row's title is excluded for the user (watched, dropped, vetoed)."""
+    excluded_titles = table(
+        "excluded_titles", column("user_id"), column("media_type"), column("tmdb_id")
+    )
+    return exists(
+        select(1)
+        .select_from(excluded_titles)
+        .where(
+            excluded_titles.c.user_id == user_id,
+            _same_title(excluded_titles.c, PresetTitle),
+        )
+    )
+
+
+async def count_remaining_titles(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_ids: Sequence[UUID],
+) -> dict[UUID, int]:
+    """How many of each preset's titles can still be served: the titles `query_slot_catalog`
+    would return (an IMDb ID, not excluded, at least the preset's minimum rating). Presets with
+    none are left out."""
+    if not preset_ids:
+        return {}
+    stmt = (
+        select(PresetTitle.preset_id, func.count())
+        .select_from(PresetTitle)
+        .join(MediaItem, _same_title(PresetTitle, MediaItem))
+        .join(
+            CatalogPreset,
+            (CatalogPreset.user_id == PresetTitle.user_id)
+            & (CatalogPreset.id == PresetTitle.preset_id),
+        )
+        .where(
+            PresetTitle.user_id == user_id,
+            PresetTitle.preset_id.in_(preset_ids),
+            MediaItem.imdb_id.is_not(None),
+            ~_is_excluded_preset_title(user_id),
+            CatalogPreset.min_rating.is_(None) | (MediaItem.rating >= CatalogPreset.min_rating),
+        )
+        .group_by(PresetTitle.preset_id)
+    )
+    return {preset_id: count for preset_id, count in (await session.execute(stmt)).all()}
+
+
+async def list_preset_title_keys(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+) -> set[tuple[str, int]]:
+    stmt = select(PresetTitle.media_type, PresetTitle.tmdb_id).where(
+        PresetTitle.user_id == user_id, PresetTitle.preset_id == preset_id
+    )
+    return {(row.media_type, row.tmdb_id) for row in (await session.execute(stmt)).all()}
+
+
+async def list_slotted_preset_ids(session: AsyncSession, *, user_id: UUID) -> set[UUID]:
+    """The user's presets that fill at least one catalog slot."""
+    stmt = select(CatalogSlot.preset_id).where(
+        CatalogSlot.user_id == user_id, CatalogSlot.preset_id.is_not(None)
+    )
+    return {preset_id for preset_id in (await session.execute(stmt)).scalars().all()}
+
+
 async def query_slot_catalog(
     session: AsyncSession,
     *,
@@ -465,17 +551,7 @@ async def query_slot_catalog(
     if preset_row is None:
         return []
 
-    excluded_titles = table(
-        "excluded_titles", column("user_id"), column("media_type"), column("tmdb_id")
-    )
-    is_excluded = exists(
-        select(1)
-        .select_from(excluded_titles)
-        .where(
-            excluded_titles.c.user_id == user_id,
-            _same_title(excluded_titles.c, PresetTitle),
-        )
-    )
+    is_excluded = _is_excluded_preset_title(user_id)
 
     stmt = (
         select(

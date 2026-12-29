@@ -6,11 +6,12 @@ import logging
 import os
 import socket
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.engine import create_engine, create_session_factory
 from curio.services import health as health_service
@@ -78,6 +79,11 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
             if not processed:
                 return
 
+    async def refill_low_pools(session: AsyncSession, user_id: UUID) -> None:
+        await jobs_service.refill_low_pools(
+            session, user_id=user_id, threshold=settings.low_pool_threshold
+        )
+
     async def main_slot() -> None:
         last_heartbeat = 0.0
         while not stop.is_set():
@@ -96,6 +102,7 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
                             session_factory,
                             settings=settings,
                             max_sources=RSS_POLLS_PER_ITERATION,
+                            on_history_changed=refill_low_pools,
                         )
                     except _DATABASE_ERRORS:
                         raise

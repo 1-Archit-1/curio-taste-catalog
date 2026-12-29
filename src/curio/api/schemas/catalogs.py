@@ -69,6 +69,13 @@ class PresetOut(BaseModel):
     recipe_status: RecipeStatus | None = None
     recipe_error: str | None = None
     recipe_edited: bool = False
+    # Preset titles that can still be served (not watched, dropped or vetoed, at least
+    # `min_rating`). Below `LOW_POOL_THRESHOLD`, a preset in a catalog slot refills automatically.
+    remaining_count: int = 0
+    # "Out of new titles": the last run added too few new titles. Automatic refills wait until
+    # `exhausted_until`; Regenerate still works, and a new recipe clears it.
+    exhausted: bool = False
+    exhausted_until: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

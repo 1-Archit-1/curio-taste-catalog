@@ -13,7 +13,9 @@ No chat LLM is called, so it needs only the user's TMDB key; embeddings are loca
    stubs from Simkl or Letterboxd) and the seeds are hydrated and embedded. That is shared cache
    work, so it runs on short-lived sessions that commit as they go and survives a failure.
 3. **Score and pick** with the shared scorer (`services/scoring.py`), then save the picks on the
-   job session, uncommitted, so they commit with `finish_job` (#32).
+   job session, uncommitted, so they commit with `finish_job` (#32). A run that adds fewer than
+   `EXHAUSTED_MIN_NEW_TITLES` titles that weren't in the preset before marks it exhausted, and
+   automatic refills back off (`exhaustion_after_run`, ADR 0008 §7).
 
 If too few titles pass, the preset gets fewer titles rather than off-prompt filler.
 """
@@ -22,7 +24,7 @@ import contextlib
 import copy
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -238,7 +240,9 @@ async def run_baseline_pipeline(
         available.add("inspiration")
     quotas = source_quotas(pool_shares(recipe), available, settings.baseline_pool_target)
     if not quotas:
-        await _save_titles(session, job=job, started_recipe=started_recipe, picked=[], pool={})
+        await _save_titles(
+            session, job=job, started_recipe=started_recipe, picked=[], pool={}, settings=settings
+        )
         return (
             "saved",
             "Nothing to build this preset from yet: add a source with your watch history, or a "
@@ -322,8 +326,15 @@ async def run_baseline_pipeline(
         mood=mood,
         settings=settings,
     )
-    await _save_titles(session, job=job, started_recipe=started_recipe, picked=picked, pool=pool)
-    return _summary(preset, picked=picked, pool=pool)
+    new_count = await _save_titles(
+        session,
+        job=job,
+        started_recipe=started_recipe,
+        picked=picked,
+        pool=pool,
+        settings=settings,
+    )
+    return _summary(preset, picked=picked, pool=pool, new_count=new_count, settings=settings)
 
 
 async def _save_titles(
@@ -333,8 +344,10 @@ async def _save_titles(
     started_recipe: dict[str, Any],
     picked: list[MediaKey],
     pool: dict[MediaKey, set[PoolSource]],
-) -> None:
-    """Replace the preset titles, if the recipe is still the one they were picked for.
+    settings: Settings,
+) -> int:
+    """Replace the preset titles, if the recipe is still the one they were picked for, and
+    update whether the preset is exhausted. Returns how many picks weren't in the preset before.
 
     The row lock makes a concurrent recipe change (compile, hand edit, prompt edit) wait, so the
     check and the write see the same recipe. If it changed, the job retries with the new one.
@@ -347,6 +360,16 @@ async def _save_titles(
         raise RecipeChangedError(
             "The preset's recipe changed while its titles were being picked. Picking again."
         )
+    previous = await catalogs_repo.list_preset_title_keys(
+        session, user_id=job.user_id, preset_id=job.preset_id
+    )
+    new_count = sum(1 for key in picked if key not in previous)
+    streak, until = exhaustion_after_run(
+        current.exhausted_streak, new_count, now=datetime.now(UTC), settings=settings
+    )
+    await catalogs_repo.set_exhaustion(
+        session, user_id=job.user_id, preset_id=job.preset_id, streak=streak, until=until
+    )
     await catalogs_repo.replace_preset_titles(
         session,
         user_id=job.user_id,
@@ -354,6 +377,24 @@ async def _save_titles(
         items=picked,
         pool_sources={k: sorted(pool[k]) for k in picked},
     )
+    return new_count
+
+
+def exhaustion_after_run(
+    streak: int, new_count: int, *, now: datetime, settings: Settings
+) -> tuple[int, datetime | None]:
+    """The preset's exhausted streak and `exhausted_until` after a run that added `new_count`
+    titles that weren't in the preset before. A productive run clears both. Otherwise automatic
+    refills wait `exhausted_backoff_hours`, doubled for each earlier such run in a row, up to
+    `exhausted_backoff_max_hours`. Manual runs count too, so they never wait."""
+    if new_count >= settings.exhausted_min_new_titles:
+        return 0, None
+    streak += 1
+    hours = min(
+        settings.exhausted_backoff_hours * 2 ** min(streak - 1, 30),
+        settings.exhausted_backoff_max_hours,
+    )
+    return streak, now + timedelta(hours=hours)
 
 
 async def _excluded_keys(session: AsyncSession, user_id: Any) -> set[MediaKey]:
@@ -485,20 +526,29 @@ def _score_and_pick(
 
 
 def _summary(
-    preset: CatalogPreset, *, picked: list[MediaKey], pool: dict[MediaKey, set[PoolSource]]
+    preset: CatalogPreset,
+    *,
+    picked: list[MediaKey],
+    pool: dict[MediaKey, set[PoolSource]],
+    new_count: int,
+    settings: Settings,
 ) -> StepEvent:
     by_source: dict[str, int] = {}
     for sources in pool.values():
         for source in sources:
             by_source[source] = by_source.get(source, 0) + 1
     message = f"Saved {len(picked)} preset titles from a pool of {len(pool)}"
+    message += f", {new_count} of them new"
     if len(picked) < TITLE_LIMIT:
         message += ". Fewer titles matched this prompt than a full catalog holds"
+    if new_count < settings.exhausted_min_new_titles:
+        message += ". Out of new titles: automatic refills will wait before trying again"
     return (
         "saved",
         message + ".",
         {
             "saved_count": len(picked),
+            "new_count": new_count,
             "pool_size": len(pool),
             "pool_by_source": by_source,
             "preset_id": str(preset.id),
