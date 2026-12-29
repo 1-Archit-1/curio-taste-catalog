@@ -22,6 +22,23 @@ _BLANK_MEANS_DEFAULT = frozenset(
         "llm_timeout_seconds",
         "tmdb_api_base_url",
         "compile_cooldown_seconds",
+        "scorer_taste_neighbours",
+        "scorer_recency_half_life_days",
+        "scorer_recency_floor",
+        "scorer_anti_taste_factor",
+        "scorer_soft_preference_share",
+        "scorer_rating_prior_mean_movie",
+        "scorer_rating_prior_mean_series",
+        "scorer_rating_prior_votes_movie",
+        "scorer_rating_prior_votes_series",
+        "diversity_mmr_lambda",
+        "diversity_max_per_collection",
+        "diversity_max_per_director",
+        "baseline_pool_target",
+        "baseline_favourites_limit",
+        "baseline_disliked_limit",
+        "baseline_taste_rec_seeds",
+        "baseline_inspiration_min_rating",
     }
 )
 
@@ -99,6 +116,38 @@ class Settings(BaseSettings):
     # Recipes (#23, ADR 0008 §2). A new compile of a preset starts at least this long after the
     # previous one was queued.
     compile_cooldown_seconds: int = Field(default=60, ge=0)
+    # The shared scorer and diversity pass (#7, `services/scoring.py`). Starting values; #11 tunes
+    # them. Per-prompt-type weights and pool shares are tables in `curio/recipes.py` instead.
+    # Taste: each title is compared with this many of the user's nearest favourites (and nearest
+    # anti-taste titles).
+    scorer_taste_neighbours: int = Field(default=3, ge=1, le=50)
+    # A favourite's weight halves every this many days since it was watched, down to the floor.
+    scorer_recency_half_life_days: float = Field(default=730.0, gt=0)
+    scorer_recency_floor: float = Field(default=0.3, ge=0, le=1)
+    # How strongly closeness to anti-taste titles subtracts from closeness to favourites.
+    scorer_anti_taste_factor: float = Field(default=0.5, ge=0)
+    # Weight of the soft-preference share inside prompt match (mood text and seeds count 1 each).
+    scorer_soft_preference_share: float = Field(default=0.25, ge=0)
+    # Bayesian rating: the prior mean C (0-10) and vote threshold m per media type.
+    scorer_rating_prior_mean_movie: float = Field(default=6.5, ge=0, le=10)
+    scorer_rating_prior_mean_series: float = Field(default=6.5, ge=0, le=10)
+    scorer_rating_prior_votes_movie: int = Field(default=200, ge=0)
+    scorer_rating_prior_votes_series: int = Field(default=100, ge=0)
+    # Diversity: MMR λ (1 = score only, 0 = variety only) and caps per collection and director.
+    diversity_mmr_lambda: float = Field(default=0.7, ge=0, le=1)
+    diversity_max_per_collection: int = Field(default=2, ge=1)
+    diversity_max_per_director: int = Field(default=3, ge=1)
+    # The baseline pipeline (#7, `services/baseline.py`).
+    # Titles gathered before scoring, split across pool sources by the recipe's pool shares.
+    baseline_pool_target: int = Field(default=200, ge=10, le=2000)
+    # Taste uses at most this many of the user's best liked titles, and anti-taste at most this
+    # many disliked titles. Titles beyond them are skipped.
+    baseline_favourites_limit: int = Field(default=300, ge=1)
+    baseline_disliked_limit: int = Field(default=100, ge=0)
+    # Favourites whose TMDB recommendations form the `taste_recs` pool source.
+    baseline_taste_rec_seeds: int = Field(default=5, ge=1, le=50)
+    # Inspiration sources add titles they rated at least this (0-10) to the pool.
+    baseline_inspiration_min_rating: float = Field(default=8.0, ge=0, le=10)
 
     # Process-split sealed-box keypair (ADR 0002):
     # - API processes receive only KEY_PUBLIC_KEY (can encrypt, never decrypt).

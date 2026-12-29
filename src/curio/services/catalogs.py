@@ -247,6 +247,11 @@ async def update_preset(
                 preset_id=preset_id,
                 cooldown_seconds=compile_cooldown_seconds,
             )
+        elif updated is not None and not isinstance(recipe, UnsetType):
+            # The prompt was cleared: the blank recipe applies at once.
+            await jobs_service.regenerate_after_recipe_change(
+                session, user_id=user_id, preset_id=preset_id
+            )
     return updated
 
 
@@ -305,7 +310,7 @@ async def set_recipe(
     recompiles (ADR 0008 §2), so an active compile is cancelled rather than let it overwrite the
     edit."""
     await jobs_service.cancel_compile(session, user_id=user_id, preset_id=preset_id)
-    return await catalogs_repo.update_preset(
+    updated = await catalogs_repo.update_preset(
         session,
         user_id=user_id,
         preset_id=preset_id,
@@ -314,6 +319,11 @@ async def set_recipe(
         recipe_error=None,
         recipe_edited=True,
     )
+    if updated is not None:
+        await jobs_service.regenerate_after_recipe_change(
+            session, user_id=user_id, preset_id=preset_id
+        )
+    return updated
 
 
 async def delete_preset(

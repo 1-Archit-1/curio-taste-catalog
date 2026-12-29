@@ -1,16 +1,21 @@
 """Unit tests for the recipe schema and its rules (`curio.recipes`)."""
 
+from dataclasses import dataclass, field
+
 import pytest
 from pydantic import ValidationError
 
 from curio.recipes import (
     DEFAULT_POOL_SHARES,
+    DEFAULT_WEIGHTS,
     RECIPE_SCHEMA_VERSION,
     HardConstraints,
     Overrides,
     Recipe,
     blank_recipe,
+    passes_hard_constraints,
     pool_shares,
+    score_weights,
 )
 
 HORROR = {"id": 27, "name": "Horror"}
@@ -106,6 +111,21 @@ def test_pool_shares_use_the_override_when_set() -> None:
     assert pool_shares(recipe) == override
 
 
+def test_default_weights_cover_every_prompt_type_and_are_valid_overrides() -> None:
+    assert set(DEFAULT_WEIGHTS) == set(DEFAULT_POOL_SHARES)
+    for weights in DEFAULT_WEIGHTS.values():
+        assert set(weights) == {"prompt_match", "taste", "rating", "popularity"}
+        Overrides(weights=weights)
+    # Hidden-gems style taste-led rows penalize popularity; topic rows don't.
+    assert DEFAULT_WEIGHTS["taste_led"]["popularity"] > DEFAULT_WEIGHTS["topic"]["popularity"] == 0
+
+
+def test_score_weights_replace_only_the_overridden_weights() -> None:
+    recipe = Recipe(prompt_type="mood", overrides=Overrides(weights={"taste": 0.9}))
+    assert score_weights(recipe) == {**DEFAULT_WEIGHTS["mood"], "taste": 0.9}
+    assert score_weights(Recipe(prompt_type="mood")) == DEFAULT_WEIGHTS["mood"]
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -119,3 +139,43 @@ def test_pool_shares_use_the_override_when_set() -> None:
 def test_invalid_overrides_are_rejected(overrides: dict) -> None:
     with pytest.raises(ValidationError):
         Overrides.model_validate(overrides)
+
+
+@dataclass
+class _Title:
+    genre_ids: list[int] = field(default_factory=lambda: [27])
+    keyword_ids: list[int] = field(default_factory=lambda: [1, 2])
+    year: int | None = 2005
+    original_language: str | None = "en"
+    runtime: int | None = 95
+    vote_count: int | None = 300
+    popularity: float | None = 10.0
+
+
+def _hard(**fields) -> HardConstraints:
+    return HardConstraints.model_validate(fields)
+
+
+@pytest.mark.parametrize(
+    ("hard", "title", "passes"),
+    [
+        ({}, {}, True),
+        ({"required_genres": [HORROR, {"id": 53, "name": "Thriller"}]}, {}, False),  # needs every
+        ({"required_keywords": [{"id": 2, "name": "b"}, {"id": 9, "name": "z"}]}, {}, True),
+        ({"required_keywords": [{"id": 9, "name": "z"}]}, {}, False),  # needs at least one
+        ({"excluded_genres": [HORROR]}, {}, False),
+        ({"excluded_keywords": [{"id": 1, "name": "a"}]}, {}, False),
+        ({"year_from": 2000, "year_to": 2009}, {}, True),
+        ({"year_to": 1999}, {}, False),
+        ({"year_from": 2000}, {"year": None}, False),  # unknown facts can't pass a bound
+        ({"original_language": "ko"}, {}, False),
+        ({"runtime_max": 90}, {}, False),
+        ({"runtime_min": 60}, {"runtime": None}, False),
+        ({"min_vote_count": 500}, {}, False),
+        ({"min_vote_count": 50}, {"vote_count": None}, False),
+        ({"max_popularity": 5.0}, {}, False),
+        ({"max_popularity": 5.0}, {"popularity": None}, True),  # TMDB omits it for obscure titles
+    ],
+)
+def test_passes_hard_constraints(hard, title, passes) -> None:
+    assert passes_hard_constraints(_hard(**hard), _Title(**title)) is passes

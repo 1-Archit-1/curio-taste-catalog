@@ -210,6 +210,10 @@ class PresetTitle(Base):
             ondelete="CASCADE",
             name="fk_preset_titles_media_item",
         ),
+        CheckConstraint(
+            "pool_sources <@ ARRAY['recipe', 'taste_recs', 'pick_list', 'inspiration']",
+            name="preset_titles_pool_sources_check",
+        ),
         Index(
             "idx_preset_titles_preset_rank",
             "user_id",
@@ -226,6 +230,10 @@ class PresetTitle(Base):
     tmdb_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     rank: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     blurb: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The pool sources that found this title (`curio.recipes.PoolSource`), ADR 0008 §3.
+    pool_sources: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]"), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

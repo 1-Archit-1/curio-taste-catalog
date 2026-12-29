@@ -61,17 +61,18 @@ Anything exact or negated goes into constraints. Only the "feel" goes into mood 
 
 You can see the recipe (shown as "How Curio read your prompt") and fix it by hand. A blank prompt needs no LLM: it gets a ready-made `taste_led` recipe that follows your taste alone. Compiling is the only step of regular generation that spends LLM tokens.
 
-### 4. A pool is gathered (Built in basic form; recipe-driven retrieval Next: [#7](https://github.com/1-Archit-1/curio-taste-catalog/issues/7))
+### 4. A pool is gathered (Built: [#7](https://github.com/1-Archit-1/curio-taste-catalog/issues/7))
 
 A background job builds a **pool** of possible titles from several sources:
 
 - **Recipe queries:** TMDB recommendations and "similar" titles for the seeds, and TMDB discover queries using the recipe's keywords, genres and filters.
 - **Taste-seeded recommendations:** TMDB recommendations for your own top-rated titles.
 - **Pick lists:** a linked Pick list source.
+- **Inspiration:** titles your Inspiration sources (usually friends) rated 8/10 or higher.
 
-Today's **starter** pipeline does a simple version of the second item only: TMDB recommendations for your 5 top-rated titles, minus exclusions, up to 50 titles. It ignores the prompt.
+The prompt type decides how much of the pool each source supplies. A source with nothing to offer, such as a preset with no Pick list, gives its share to the others.
 
-### 5. Filter, embed, score, pick (Embedding Built: [#41](https://github.com/1-Archit-1/curio-taste-catalog/issues/41); filter, score and pick Next: [#7](https://github.com/1-Archit-1/curio-taste-catalog/issues/7))
+### 5. Filter, embed, score, pick (Built: [#41](https://github.com/1-Archit-1/curio-taste-catalog/issues/41), [#7](https://github.com/1-Archit-1/curio-taste-catalog/issues/7))
 
 1. **Filter.** Every title in the pool must pass the recipe's hard constraints, whichever source found it, and must not be excluded. If too few pass, the preset gets fewer titles rather than padded with off-prompt titles.
 2. **Embed.** Each title gets a vector, a list of 768 numbers that places similar titles near each other. It's computed from the title's genres, keywords, director and overview by a small model that runs on the worker's CPU (`embeddinggemma-300m`). It needs no API key, and each title is embedded once for everyone ([ADR 0011](adr/0011-local-embedding-model.md)). The worker downloads the model (about 1.26 GB) the first time it embeds, and keeps it in a shared volume.

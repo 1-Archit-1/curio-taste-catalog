@@ -77,8 +77,13 @@ async def _edit_prompt(
 
 
 async def _run_one(sf: SessionFactory, settings) -> bool:
+    """Run one compile. The regenerate a successful compile queues is left alone."""
     return await jobs_service.process_one_job(
-        sf, settings=settings, rate_limiter=RateLimiter(1000), worker_id="w1"
+        sf,
+        settings=settings,
+        rate_limiter=RateLimiter(1000),
+        worker_id="w1",
+        job_kinds=("compile",),
     )
 
 
@@ -106,7 +111,17 @@ async def _compile(
     preset = await _preset(sf, user_id, preset_id)
     job = await _compile_job(sf, user_id, preset_id)
     assert (job.status, job.last_error, preset.recipe_status) == ("succeeded", None, "ready")
+    # A successful compile queues a regenerate so the titles follow the new recipe.
+    assert await _active_regenerate_trigger(sf, user_id, preset_id) == "preset_edit"
     return Recipe.model_validate(preset.recipe)
+
+
+async def _active_regenerate_trigger(sf: SessionFactory, user_id: UUID, preset_id: UUID):
+    async with sf() as s:
+        job = await jobs_repo.get_active_preset_job(
+            s, user_id=user_id, preset_id=preset_id, job_kind="regenerate"
+        )
+        return job.trigger if job else None
 
 
 def _exact(fixture_name: str, field: str, name: str) -> dict:
@@ -299,6 +314,11 @@ async def test_like_title_fails_when_no_seed_resolves_and_keeps_the_previous_rec
     preset_id = await _create(sf, user, "something I'd love")
     assert await _run_one(sf, settings)
     previous = (await _preset(sf, user, preset_id)).recipe
+    async with sf() as s:  # clear the regenerate the first compile queued
+        await jobs_repo.cancel_active_preset_jobs(
+            s, user_id=user, preset_id=preset_id, job_kind="regenerate"
+        )
+        await s.commit()
 
     fake.answers["like Qwzx Plorb"] = answer(
         prompt_type="like_title", seeds=[{"title": "Qwzx Plorb", "year": 1999, "media_type": None}]
@@ -315,6 +335,8 @@ async def test_like_title_fails_when_no_seed_resolves_and_keeps_the_previous_rec
     assert preset.recipe == previous
     job = await _compile_job(sf, user, preset_id)
     assert (job.status, job.attempts) == ("failed", 1)  # permanent: no retries
+    # A failed compile changes no recipe, so nothing regenerates.
+    assert await _active_regenerate_trigger(sf, user, preset_id) is None
 
 
 # --- Validation, tokens and budget ----------------------------------------------------------

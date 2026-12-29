@@ -277,8 +277,8 @@ export interface paths {
          * Regenerate Preset
          * @description Queue a background `regenerate` job for the preset.
          *
-         *     Returns 202 once the job is committed. 409 if one is already active or a required key is
-         *     paused.
+         *     Returns 202 once the job is committed. 409 if one is already active, a required key is
+         *     paused, or the preset's prompt hasn't been read into a recipe yet.
          */
         post: operations["regenerate_preset_api_presets__preset_id__regenerate_post"];
         delete?: never;

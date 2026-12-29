@@ -1,7 +1,8 @@
 """Catalog, preset, slot, watch-history, and veto persistence using SQLAlchemy 2.0."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -605,6 +606,71 @@ async def list_anti_taste(
     ]
 
 
+@dataclass(frozen=True)
+class HistoryTitle:
+    """A title from watch history used for taste or anti-taste."""
+
+    tmdb_id: int
+    rating: float | None
+    watched_at: datetime | None
+    # For anti-taste: `low_rating`, `dropped_series` or `not_for_me`. None for favourites.
+    reason: str | None = None
+
+
+# Ratings at or below this (0-10) are anti-taste (the `anti_taste` view), so never favourites.
+ANTI_TASTE_MAX_RATING = 5.0
+# How an unrated favourite sorts among rated ones (`scoring.UNRATED_FAVOURITE_RATING`).
+UNRATED_SORT_RATING = 7.0
+
+
+async def list_favourites(
+    session: AsyncSession, *, user_id: UUID, media_type: MediaType, limit: int
+) -> list[HistoryTitle]:
+    """The user's best liked titles of `media_type`: watched or watching, not rated as
+    anti-taste, best rating first (unrated counts as 7/10), then most recently watched."""
+    rows = await session.execute(
+        select(WatchHistory.tmdb_id, WatchHistory.rating, WatchHistory.watched_at)
+        .where(
+            WatchHistory.user_id == user_id,
+            WatchHistory.media_type == media_type,
+            WatchHistory.status.in_(("watched", "watching")),
+            (WatchHistory.rating.is_(None)) | (WatchHistory.rating > ANTI_TASTE_MAX_RATING),
+        )
+        .order_by(
+            func.coalesce(WatchHistory.rating, UNRATED_SORT_RATING).desc(),
+            WatchHistory.watched_at.desc().nullslast(),
+            WatchHistory.tmdb_id,
+        )
+        .limit(limit)
+    )
+    return [HistoryTitle(tmdb_id=r[0], rating=r[1], watched_at=r[2]) for r in rows.all()]
+
+
+async def list_disliked(
+    session: AsyncSession, *, user_id: UUID, media_type: MediaType, limit: int
+) -> list[HistoryTitle]:
+    """The user's anti-taste titles of `media_type` (the `anti_taste` view), one row per title:
+    "Not for me" vetoes and dropped series first, then the lowest ratings."""
+    stmt = text(
+        "SELECT DISTINCT ON (tmdb_id) tmdb_id, rating, reason FROM anti_taste "
+        "WHERE user_id = :user_id AND media_type = :media_type "
+        "ORDER BY tmdb_id, (reason = 'low_rating'), rating NULLS FIRST"
+    )
+    rows = (await session.execute(stmt, {"user_id": user_id, "media_type": media_type})).all()
+    titles = [
+        HistoryTitle(tmdb_id=r.tmdb_id, rating=r.rating, watched_at=None, reason=r.reason)
+        for r in rows
+    ]
+    titles.sort(
+        key=lambda t: (
+            t.reason == "low_rating",
+            t.rating if t.rating is not None else -1,
+            t.tmdb_id,
+        )
+    )
+    return titles[:limit]
+
+
 async def media_item_exists(
     session: AsyncSession,
     *,
@@ -737,7 +803,10 @@ async def replace_preset_titles(
     user_id: UUID,
     preset_id: UUID,
     items: Sequence[tuple[str, int]],
+    pool_sources: Mapping[tuple[str, int], Sequence[str]] | None = None,
 ) -> int:
+    """Replace the preset's titles with `items`, ranked in order. `pool_sources` names the pool
+    sources that found each title (ADR 0008 §3)."""
     await session.execute(
         delete(PresetTitle).where(
             PresetTitle.user_id == user_id,
@@ -753,6 +822,7 @@ async def replace_preset_titles(
             "media_type": media_type,
             "tmdb_id": tmdb_id,
             "rank": idx,
+            "pool_sources": sorted((pool_sources or {}).get((media_type, tmdb_id), ())),
         }
         for idx, (media_type, tmdb_id) in enumerate(items)
     ]

@@ -140,3 +140,32 @@ def test_provider_urls_are_configurable_and_must_be_https(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_BASE_URL", "http://openrouter.ai/api/v1")
     with pytest.raises(ValueError):
         Settings(_env_file=None, database_url="postgresql://x@localhost/x")
+
+
+def test_scorer_settings_default_and_blank_compose_values_use_the_defaults(monkeypatch):
+    from curio.services.scoring import ScoringConfig
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setenv("DIVERSITY_MAX_PER_COLLECTION", "")
+    monkeypatch.setenv("SCORER_RATING_PRIOR_VOTES_SERIES", " ")
+    monkeypatch.setenv("SCORER_TASTE_NEIGHBOURS", "5")
+    config = ScoringConfig.from_settings(Settings(_env_file=None))
+    assert config.max_per_collection == 2
+    assert config.rating_prior_votes == {"movie": 200, "series": 100}
+    assert config.taste_neighbours == 5
+    # The settings defaults and the dataclass defaults agree.
+    monkeypatch.delenv("SCORER_TASTE_NEIGHBOURS")
+    assert ScoringConfig.from_settings(Settings(_env_file=None)) == ScoringConfig()
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"diversity_mmr_lambda": 1.5},
+        {"diversity_max_per_director": 0},
+        {"scorer_taste_neighbours": 0},
+    ],
+)
+def test_scorer_settings_reject_out_of_range_values(values):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, database_url="postgresql://unused", **values)

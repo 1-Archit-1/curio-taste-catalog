@@ -1,4 +1,4 @@
-"""Integration tests for jobs, starter pipeline, pause/resume, SSE, and served_titles."""
+"""Integration tests for jobs, the baseline handler, pause/resume, SSE, and served_titles."""
 
 import asyncio
 import json
@@ -29,7 +29,6 @@ from curio.db.models.catalogs import (
     MediaItem,
     PresetTitle,
     ServedTitle,
-    Veto,
     WatchHistory,
 )
 from curio.db.models.jobs import Job, Run
@@ -95,25 +94,24 @@ async def test_concurrent_process_one_job_skip_locked_runs_once(
         job = await jobs_service.enqueue_regenerate_job(s, user_id=user_id, preset_id=preset.id)
         await s.commit()
 
-    from curio.services import starter
+    from curio.services import baseline
 
     call_count = 0
 
-    async def fake_starter(
+    async def fake_baseline(
         session: AsyncSession,
         *,
         session_factory: async_sessionmaker[AsyncSession],
         settings: Settings,
         rate_limiter: RateLimiter,
         job: Job,
-        run: Run,
         emit_step: object,
     ) -> None:
         nonlocal call_count
         call_count += 1
         await asyncio.sleep(0.05)
 
-    monkeypatch.setattr(starter, "run_starter_pipeline", fake_starter)
+    monkeypatch.setattr(baseline, "run_baseline_pipeline", fake_baseline)
     settings = _worker_settings(migrated_database_url, keypair)
     limiter = RateLimiter(1000)
 
@@ -180,213 +178,6 @@ async def test_regenerate_route_status_codes_and_duplicate_conflict(
     status_resp = await client.get(f"/api/jobs/{job_payload['id']}")
     assert status_resp.status_code == 200
     assert status_resp.json()["job"]["id"] == job_payload["id"]
-
-
-async def test_starter_pipeline_populates_movie_and_series_presets(
-    audit_session_factory: async_sessionmaker[AsyncSession],
-    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
-    migrated_database_url: str,
-    keypair: Keypair,
-    respx_mock: object,
-) -> None:
-    import respx
-
-    assert isinstance(respx_mock, respx.MockRouter)
-    provisioned = await make_committed_user("starter_user")
-    user_id = provisioned.user.id
-    secret_tmdb_key = "tmdb-plaintext-secret-9999"
-    await _save_committed_tmdb_key(
-        audit_session_factory, user_id=user_id, keypair=keypair, api_key=secret_tmdb_key
-    )
-
-    # Seed watch history & vetoed/excluded items
-    async with audit_session_factory() as s:
-        movie_preset = await catalogs_service.create_preset(
-            s, user_id=user_id, name="Movie Picks", media_type="movie", min_rating=7.0
-        )
-        series_preset = await catalogs_service.create_preset(
-            s, user_id=user_id, name="Series Picks", media_type="series"
-        )
-        # Seed watched movie (100) and vetoed movie (102)
-        s.add_all(
-            [
-                MediaItem(
-                    media_type="movie",
-                    tmdb_id=100,
-                    imdb_id="tt0000100",
-                    name="Seed Movie",
-                    rating=8.5,
-                ),
-                MediaItem(
-                    media_type="movie",
-                    tmdb_id=102,
-                    imdb_id="tt0000102",
-                    name="Vetoed Movie",
-                    rating=9.0,
-                ),
-                MediaItem(
-                    media_type="series",
-                    tmdb_id=200,
-                    imdb_id="tt0000200",
-                    name="Seed Series",
-                    rating=8.5,
-                ),
-            ]
-        )
-        await s.flush()
-        s.add_all(
-            [
-                WatchHistory(
-                    user_id=user_id,
-                    media_type="movie",
-                    tmdb_id=100,
-                    status="watched",
-                    rating=9,
-                ),
-                Veto(
-                    user_id=user_id,
-                    media_type="movie",
-                    tmdb_id=102,
-                    kind="not_for_me",
-                ),
-                WatchHistory(
-                    user_id=user_id,
-                    media_type="series",
-                    tmdb_id=200,
-                    status="watched",
-                    rating=9,
-                ),
-            ]
-        )
-        movie_job = await jobs_service.enqueue_regenerate_job(
-            s, user_id=user_id, preset_id=movie_preset.id
-        )
-        series_job = await jobs_service.enqueue_regenerate_job(
-            s, user_id=user_id, preset_id=series_preset.id
-        )
-        await s.commit()
-
-    def _movie_detail(tmdb_id: int, title: str, rating: float, votes: int) -> dict:
-        return {
-            "id": tmdb_id,
-            "title": title,
-            "overview": f"Overview for {title}",
-            "release_date": "2022-01-01",
-            "vote_average": rating,
-            "vote_count": votes,
-            "poster_path": f"/p{tmdb_id}.jpg",
-            "genres": [{"id": 18, "name": "Drama"}],
-            "external_ids": {"imdb_id": f"tt{tmdb_id:07d}"},
-            "keywords": {"keywords": []},
-            "credits": {"cast": [], "crew": []},
-        }
-
-    def _tv_detail(tmdb_id: int, name: str, rating: float, votes: int) -> dict:
-        return {
-            "id": tmdb_id,
-            "name": name,
-            "overview": f"Overview for {name}",
-            "first_air_date": "2022-01-01",
-            "vote_average": rating,
-            "vote_count": votes,
-            "poster_path": f"/p{tmdb_id}.jpg",
-            "genres": [{"id": 18, "name": "Drama"}],
-            "external_ids": {"imdb_id": f"tt{tmdb_id:07d}"},
-            "keywords": {"results": []},
-            "credits": {"cast": [], "crew": []},
-        }
-
-    respx_mock.get(f"{TMDB_BASE_URL}/movie/100/recommendations").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "results": [
-                    {"id": 101, "title": "Lower Vote", "release_date": "2022-01-01"},
-                    {"id": 102, "title": "Vetoed Movie", "release_date": "2022-01-01"},
-                    {"id": 103, "title": "Top Pick", "release_date": "2022-01-01"},
-                    {"id": 104, "title": "Too Low Rating", "release_date": "2022-01-01"},
-                ]
-            },
-        )
-    )
-    respx_mock.get(f"{TMDB_BASE_URL}/movie/101").mock(
-        return_value=httpx.Response(200, json=_movie_detail(101, "Lower Vote", 8.0, 500))
-    )
-    vetoed_detail = respx_mock.get(f"{TMDB_BASE_URL}/movie/102").mock(
-        return_value=httpx.Response(200, json=_movie_detail(102, "Vetoed Movie", 9.0, 900))
-    )
-    respx_mock.get(f"{TMDB_BASE_URL}/movie/103").mock(
-        return_value=httpx.Response(200, json=_movie_detail(103, "Top Pick", 8.0, 1200))
-    )
-    respx_mock.get(f"{TMDB_BASE_URL}/movie/104").mock(
-        return_value=httpx.Response(200, json=_movie_detail(104, "Too Low Rating", 6.2, 800))
-    )
-
-    respx_mock.get(f"{TMDB_BASE_URL}/tv/200/recommendations").mock(
-        return_value=httpx.Response(
-            200,
-            json={"results": [{"id": 201, "name": "Great Series", "first_air_date": "2023-01-01"}]},
-        )
-    )
-    respx_mock.get(f"{TMDB_BASE_URL}/tv/201").mock(
-        return_value=httpx.Response(200, json=_tv_detail(201, "Great Series", 8.7, 300))
-    )
-
-    settings = _worker_settings(migrated_database_url, keypair)
-    limiter = RateLimiter(1000)
-
-    assert await jobs_service.process_one_job(
-        audit_session_factory, settings=settings, rate_limiter=limiter, worker_id="w1"
-    )
-    assert await jobs_service.process_one_job(
-        audit_session_factory, settings=settings, rate_limiter=limiter, worker_id="w1"
-    )
-
-    async with audit_session_factory() as s:
-        movie_titles = (
-            (
-                await s.execute(
-                    select(PresetTitle)
-                    .where(PresetTitle.preset_id == movie_preset.id)
-                    .order_by(PresetTitle.rank.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
-        # 102 vetoed, 104 below min_rating 7.0; 103 has more votes than 101 at same 8.0 rating
-        assert [c.tmdb_id for c in movie_titles] == [103, 101]
-        # The vetoed title is dropped before hydration, so no TMDB detail call is made for it.
-        assert vetoed_detail.call_count == 0
-        vetoed = await s.get(MediaItem, ("movie", 102))
-        assert vetoed is not None and vetoed.hydrated_at is None
-
-        series_titles = (
-            (
-                await s.execute(
-                    select(PresetTitle)
-                    .where(PresetTitle.preset_id == series_preset.id)
-                    .order_by(PresetTitle.rank.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert [c.tmdb_id for c in series_titles] == [201]
-
-        for j_id in (movie_job.id, series_job.id):
-            run = await jobs_repo.get_run_for_job(s, user_id=user_id, job_id=j_id)
-            assert run is not None
-            assert run.pipeline == "starter"
-            assert run.status == "succeeded"
-            assert run.latency_ms is not None and run.latency_ms >= 0
-            assert secret_tmdb_key not in (run.error or "")
-
-            events = await jobs_repo.list_run_events_for_job(s, user_id=user_id, job_id=j_id)
-            assert len(events) >= 2
-            for ev in events:
-                assert secret_tmdb_key not in ev.message
-                assert secret_tmdb_key not in json.dumps(ev.payload or {})
 
 
 async def test_tmdb_auth_pauses_only_user_jobs_and_resumes_on_key_update(
@@ -507,7 +298,7 @@ async def test_tmdb_rate_limit_retries_without_pausing_key_or_jobs(
         if call == 1:
             raise TmdbRateLimitError("TMDB rate limit persisted after retries", 429)
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
     limiter = RateLimiter(1000)
 
@@ -563,7 +354,7 @@ async def test_sse_streams_step_and_terminal_status_via_notify(
             job_id=job.id,
             preset_id=preset.id,
             attempt=1,
-            pipeline="starter",
+            pipeline="baseline",
             trigger="manual",
         )
         await s.commit()
@@ -753,15 +544,15 @@ async def _seed_job(
     return provisioned, preset.id, job
 
 
-def _stub_starter(
+def _stub_baseline(
     monkeypatch: pytest.MonkeyPatch,
     behaviour: Callable[[int, Callable[..., Awaitable[None]]], Awaitable[None]],
 ) -> list[str | None]:
-    """Replace the starter pipeline. `behaviour(call_number, emit_step)` runs per call.
+    """Replace the baseline pipeline. `behaviour(call_number, emit_step)` runs per call.
 
     Returns the list of `claimed_by` values of the jobs the stub was called with.
     """
-    from curio.services import starter
+    from curio.services import baseline
 
     callers: list[str | None] = []
 
@@ -772,13 +563,12 @@ def _stub_starter(
         settings: Settings,
         rate_limiter: RateLimiter,
         job: Job,
-        run: Run,
         emit_step: Callable[..., Awaitable[None]],
     ) -> None:
         callers.append(job.claimed_by)
         await behaviour(len(callers), emit_step)
 
-    monkeypatch.setattr(starter, "run_starter_pipeline", stub)
+    monkeypatch.setattr(baseline, "run_baseline_pipeline", stub)
     return callers
 
 
@@ -851,7 +641,7 @@ async def test_failed_attempt_is_retried_as_a_new_run(
         if call == 1:
             raise RuntimeError("flaky")
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
     limiter = RateLimiter(1000)
 
@@ -910,7 +700,7 @@ async def test_key_pause_does_not_consume_an_attempt_and_rerun_succeeds(
         if call == 1:
             raise TmdbAuthError("TMDB said no", 401)
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
     limiter = RateLimiter(1000)
 
@@ -958,7 +748,7 @@ async def test_key_error_pauses_the_failed_key_not_a_fixed_one(
     async def behaviour(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
         raise KeyNotFoundError("no gemini key configured", key_type=KeyType.GEMINI)
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     assert await jobs_service.process_one_job(
         audit_session_factory,
         settings=_worker_settings(migrated_database_url, keypair),
@@ -1031,7 +821,7 @@ async def _simulate_dead_worker(
             job_id=job.id,
             preset_id=job.preset_id,
             attempt=claimed.job.attempts,
-            pipeline="starter",
+            pipeline="baseline",
             trigger="manual",
         )
         await s.commit()
@@ -1051,7 +841,7 @@ async def test_expired_lease_is_reclaimed_and_old_run_failed(
     )
     assert job is not None
     user_id = provisioned.user.id
-    callers = _stub_starter(monkeypatch, lambda call, emit_step: emit_step("work", "ok", None))
+    callers = _stub_baseline(monkeypatch, lambda call, emit_step: emit_step("work", "ok", None))
     stale_run = await _simulate_dead_worker(audit_session_factory, job)
 
     # A live lease is not reclaimable.
@@ -1099,7 +889,7 @@ async def test_reclaim_past_max_attempts_fails_the_job_without_running_it(
         audit_session_factory, make_committed_user, keypair, "reclaim_max_user"
     )
     assert job is not None
-    callers = _stub_starter(monkeypatch, lambda call, emit_step: emit_step("work", "ok", None))
+    callers = _stub_baseline(monkeypatch, lambda call, emit_step: emit_step("work", "ok", None))
     await _simulate_dead_worker(audit_session_factory, job, max_attempts=1)
 
     assert await jobs_service.process_one_job(
@@ -1147,7 +937,7 @@ async def test_heartbeat_extends_the_lease_while_a_job_runs(
         assert later is not None
         seen["later"] = later
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     # The setting validates `ge=10`; `model_copy` skips validation to get a sub-second interval
     # (lease/3) for the test.
     settings = _worker_settings(migrated_database_url, keypair).model_copy(
@@ -1185,7 +975,7 @@ async def test_fenced_writes_are_noops_after_the_job_is_reclaimed(
         else:
             await emit_step("work", "B did the work", None)
 
-    callers = _stub_starter(monkeypatch, behaviour)
+    callers = _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
     limiter = RateLimiter(1000)
 
@@ -1256,7 +1046,7 @@ async def test_fenced_pause_after_reclaim_leaves_the_new_owner_running(
             await release_a.wait()
             raise TmdbAuthError("TMDB rejected the API key (HTTP 401)", 401)
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
     task_a = asyncio.create_task(
         jobs_service.process_one_job(
@@ -1288,15 +1078,18 @@ async def test_fenced_pause_after_reclaim_leaves_the_new_owner_running(
     assert metadata[KeyType.TMDB].paused_reason is None
 
 
-async def test_fenced_worker_cannot_commit_starter_titles(
+async def test_fenced_worker_cannot_commit_baseline_titles(
     audit_session_factory: async_sessionmaker[AsyncSession],
     make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
     migrated_database_url: str,
     keypair: Keypair,
     respx_mock: object,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Real starter handler: worker A loses lease before saving and cannot commit preset titles."""
+    """Real baseline handler: worker A loses lease before saving and cannot commit preset titles."""
     import respx
+
+    from tests.integration.baseline_support import install_word_embedder
 
     assert isinstance(respx_mock, respx.MockRouter)
     provisioned, preset_id, job = await _seed_job(
@@ -1325,6 +1118,22 @@ async def test_fenced_worker_cannot_commit_starter_titles(
         return httpx.Response(200, json={"results": [{"id": 812, "title": "Worker B Pick"}]})
 
     respx_mock.get(f"{TMDB_BASE_URL}/movie/810/recommendations").mock(side_effect=recs_side_effect)
+    # The favourite is a bare history stub; the baseline hydrates it for taste.
+    respx_mock.get(f"{TMDB_BASE_URL}/movie/810").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": 810,
+                "title": "Seed",
+                "overview": "S",
+                "release_date": "2021-01-01",
+                "genres": [],
+                "external_ids": {"imdb_id": "tt0000810"},
+                "keywords": {"keywords": []},
+                "credits": {"cast": [], "crew": []},
+            },
+        )
+    )
     respx_mock.get(f"{TMDB_BASE_URL}/movie/811").mock(
         return_value=httpx.Response(
             200,
@@ -1363,6 +1172,7 @@ async def test_fenced_worker_cannot_commit_starter_titles(
     )
 
     settings = _worker_settings(migrated_database_url, keypair)
+    install_word_embedder(monkeypatch, settings)
     limiter = RateLimiter(1000)
     task_a = asyncio.create_task(
         jobs_service.process_one_job(
@@ -1414,7 +1224,7 @@ async def test_fenced_worker_emit_step_raises_lease_lost_and_writes_no_event(
             saw_lease_lost = True
             raise
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair)
     task_a = asyncio.create_task(
         jobs_service.process_one_job(
@@ -1848,7 +1658,7 @@ async def test_heartbeat_lease_loss_cancels_running_handler_early(
             cancelled = True
             raise
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     settings = _worker_settings(migrated_database_url, keypair).model_copy(
         update={"job_lease_seconds": 0.3}
     )
@@ -1985,7 +1795,7 @@ async def test_compile_starts_while_the_main_slot_runs_a_long_job(
         long_job_started.set()
         await release_long_job.wait()
 
-    _stub_starter(monkeypatch, long_job)
+    _stub_baseline(monkeypatch, long_job)
     compile_claimed_by: list[str | None] = []
 
     async def fake_compile(ctx: jobs_service.JobContext) -> None:
@@ -2150,7 +1960,7 @@ async def test_unexpected_errors_are_stored_as_a_generic_message(
     async def behaviour(call: int, emit_step: Callable[..., Awaitable[None]]) -> None:
         raise ValueError(f"connection string had {secret} in it")
 
-    _stub_starter(monkeypatch, behaviour)
+    _stub_baseline(monkeypatch, behaviour)
     assert await jobs_service.process_one_job(
         audit_session_factory,
         settings=_worker_settings(migrated_database_url, keypair),
@@ -2278,7 +2088,7 @@ async def _seed_running_job_for_stream(
             job_id=job.id,
             preset_id=job.preset_id,
             attempt=1,
-            pipeline="starter",
+            pipeline="baseline",
             trigger="manual",
         )
         await s.commit()

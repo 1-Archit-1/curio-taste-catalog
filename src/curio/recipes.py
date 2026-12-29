@@ -11,7 +11,8 @@ Changing the shape of `Recipe` means bumping `RECIPE_SCHEMA_VERSION` and migrati
 the stored recipes (ADR 0008, Consequences).
 """
 
-from typing import Literal, Self
+from collections.abc import Sequence
+from typing import Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -118,6 +119,60 @@ class HardConstraints(_Model):
         return self
 
 
+class TitleFacts(Protocol):
+    """The title fields hard constraints are checked against (a hydrated `MediaItem` has them)."""
+
+    genre_ids: Sequence[int]
+    keyword_ids: Sequence[int]
+    year: int | None
+    original_language: str | None
+    runtime: int | None
+    vote_count: int | None
+    popularity: float | None
+
+
+def passes_hard_constraints(hard: HardConstraints, title: TitleFacts) -> bool:
+    """Whether `title` passes every hard constraint (ADR 0008 §4).
+
+    A bound on a fact the title doesn't have (no year, language, runtime or vote count) fails,
+    since the title can't be shown to pass it. A title with no popularity passes the ceiling:
+    TMDB leaves it out for titles almost nobody looks at.
+    """
+    genres = set(title.genre_ids)
+    keywords = set(title.keyword_ids)
+    if any(g.id not in genres for g in hard.required_genres):
+        return False
+    if any(g.id in genres for g in hard.excluded_genres):
+        return False
+    if hard.required_keywords and not any(k.id in keywords for k in hard.required_keywords):
+        return False
+    if any(k.id in keywords for k in hard.excluded_keywords):
+        return False
+    if hard.year_from is not None or hard.year_to is not None:
+        if title.year is None:
+            return False
+        if hard.year_from is not None and title.year < hard.year_from:
+            return False
+        if hard.year_to is not None and title.year > hard.year_to:
+            return False
+    if hard.original_language is not None and title.original_language != hard.original_language:
+        return False
+    if hard.runtime_min is not None or hard.runtime_max is not None:
+        if title.runtime is None:
+            return False
+        if hard.runtime_min is not None and title.runtime < hard.runtime_min:
+            return False
+        if hard.runtime_max is not None and title.runtime > hard.runtime_max:
+            return False
+    if hard.min_vote_count is not None and (title.vote_count or 0) < hard.min_vote_count:
+        return False
+    return (
+        hard.max_popularity is None
+        or title.popularity is None
+        or title.popularity <= hard.max_popularity
+    )
+
+
 class SoftPreferences(_Model):
     """Parts of a recipe that only affect ranking, never what is allowed.
 
@@ -210,3 +265,25 @@ def pool_shares(recipe: Recipe) -> dict[PoolSource, float]:
     if recipe.overrides.pool_shares is not None:
         return dict(recipe.overrides.pool_shares)
     return dict(DEFAULT_POOL_SHARES[recipe.prompt_type])
+
+
+# Default scorer weights per prompt type (ADR 0008 §5). Starting values for #7 and #8; #11 tunes
+# them. The scorer divides by the sum of the weights of the parts it can compute, so only the
+# ratios matter. `popularity` is a penalty: the higher it is, the more popular titles sink.
+DEFAULT_WEIGHTS: dict[PromptType, dict[ScoreWeight, float]] = {
+    # The seeds define the request, and taste breaks ties between their neighbours.
+    "like_title": {"prompt_match": 0.5, "taste": 0.25, "rating": 0.2, "popularity": 0.05},
+    # The hard constraints already keep the pool on topic, so taste and rating count more, and
+    # popular titles on the topic are fine.
+    "topic": {"prompt_match": 0.4, "taste": 0.35, "rating": 0.25, "popularity": 0.0},
+    # Mood has weak TMDB filters, so the mood-text match does most of the work.
+    "mood": {"prompt_match": 0.45, "taste": 0.3, "rating": 0.2, "popularity": 0.05},
+    # Taste leads, and a clear popularity penalty keeps the row from being the usual hits.
+    "taste_led": {"prompt_match": 0.1, "taste": 0.55, "rating": 0.2, "popularity": 0.15},
+    "mixed": {"prompt_match": 0.4, "taste": 0.3, "rating": 0.2, "popularity": 0.1},
+}
+
+
+def score_weights(recipe: Recipe) -> dict[ScoreWeight, float]:
+    """The recipe's scorer weights: its prompt type's defaults, with the user's overrides."""
+    return {**DEFAULT_WEIGHTS[recipe.prompt_type], **(recipe.overrides.weights or {})}
