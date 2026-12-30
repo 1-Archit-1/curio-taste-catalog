@@ -2326,3 +2326,56 @@ async def test_slow_served_titles_write_is_dropped_after_the_timeout(
     async with audit_session_factory() as s:
         rows = (await s.execute(select(ServedTitle).where(ServedTitle.user_id == user_id))).all()
     assert rows == []
+
+
+async def test_claim_next_job_prioritizes_user_started_triggers(
+    audit_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
+    keypair: Keypair,
+) -> None:
+    """User-started jobs (`manual`, `preset_edit`) are claimed ahead of older background jobs
+    (`low_pool`, `scheduled`), while same-priority jobs still claim oldest-first (#49)."""
+    provisioned = await make_committed_user("priority_user")
+    user_id = provisioned.user.id
+    await _save_committed_tmdb_key(audit_session_factory, user_id=user_id, keypair=keypair)
+
+    base = datetime.now(UTC) - timedelta(hours=1)
+    async with audit_session_factory() as s:
+        presets = [
+            await catalogs_service.create_preset(
+                s, user_id=user_id, name=f"P{i}", media_type="movie"
+            )
+            for i in range(4)
+        ]
+        # Older background jobs queued first.
+        low_pool_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=presets[0].id, trigger="low_pool"
+        )
+        scheduled_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=presets[1].id, trigger="scheduled"
+        )
+        # Newer user-started jobs queued after.
+        manual_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=presets[2].id, trigger="manual"
+        )
+        edit_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=presets[3].id, trigger="preset_edit"
+        )
+        # Give each job deterministic due run_at ordering: background oldest, foreground newest.
+        for offset, jid in enumerate(
+            (low_pool_job.id, scheduled_job.id, manual_job.id, edit_job.id)
+        ):
+            await s.execute(
+                update(Job).where(Job.id == jid).values(run_at=base + timedelta(minutes=offset))
+            )
+        await s.commit()
+
+    claimed_ids: list[UUID] = []
+    for _ in range(4):
+        async with audit_session_factory() as s:
+            claimed = await jobs_repo.claim_next_job(s, worker_id="w-prio", lease_seconds=60)
+            assert claimed is not None
+            claimed_ids.append(claimed.job.id)
+            await s.commit()
+
+    assert claimed_ids == [manual_job.id, edit_job.id, low_pool_job.id, scheduled_job.id]

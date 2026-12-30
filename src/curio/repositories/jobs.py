@@ -7,12 +7,14 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, insert, or_, select, text, update
+from sqlalchemy import and_, case, func, insert, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.jobs import Job, Run, RunEvent
 
 _TERMINAL_JOB_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+# User-started triggers (`manual`, `preset_edit`) are claimed before background work (#49).
+FOREGROUND_TRIGGERS = ("manual", "preset_edit")
 
 
 async def enqueue_job(
@@ -135,6 +137,7 @@ async def claim_next_job(
     stopped renewing). The claim sets a fresh lease and counts one attempt. `job_kinds`, when
     given, limits the claim to those kinds.
     """
+    priority = case((Job.trigger.in_(FOREGROUND_TRIGGERS), 0), else_=1)
     pick_stmt = (
         select(Job.id, Job.status)
         .where(
@@ -143,7 +146,7 @@ async def claim_next_job(
                 and_(Job.status == "running", Job.lease_expires_at < func.now()),
             )
         )
-        .order_by(Job.run_at.asc(), Job.created_at.asc())
+        .order_by(priority.asc(), Job.run_at.asc(), Job.created_at.asc())
         .with_for_update(skip_locked=True)
         .limit(1)
     )
