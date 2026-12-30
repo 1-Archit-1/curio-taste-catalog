@@ -268,17 +268,27 @@ describe("CatalogsPage", () => {
     );
   });
 
-  it("saves the refresh schedule and shows the agent choice as coming soon", async () => {
+  it("saves the refresh schedule and shows the generation method as coming soon", async () => {
     const user = userEvent.setup();
     const api = createFakeApi({ presets: [makePreset()] });
     renderCatalogs(api);
 
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(await screen.findByText("Refresh: Weekly")).toBeInTheDocument();
+    expect(screen.getByText("Generation: Smart")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
     const refresh = screen.getByLabelText("Refresh");
     expect(refresh).toHaveValue("weekly");
-    const runsWith = screen.getByLabelText(/Automatic runs use/);
-    expect(runsWith).toBeDisabled();
-    expect(runsWith).toHaveValue("baseline");
+    const generationMethod = screen.getByLabelText(/Generation Method:/);
+    expect(generationMethod).toBeDisabled();
+    expect(generationMethod).toHaveValue("baseline");
+    expect(screen.getByRole("option", { name: "Smart" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Agentic(Smarter)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Strategy used to generate titles using scheduled runs"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Coming soon")).toBeInTheDocument();
 
     await user.selectOptions(refresh, "daily");
@@ -292,5 +302,6 @@ describe("CatalogsPage", () => {
     expect(
       api.sent("PATCH", `/api/presets/${PRESET_ID}`)[0]?.body,
     ).not.toHaveProperty("automatic_runs");
+    expect(await screen.findByText("Refresh: Daily")).toBeInTheDocument();
   });
 });

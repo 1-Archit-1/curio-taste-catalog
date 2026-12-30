@@ -291,16 +291,16 @@ export function PresetForm({
             </div>
             <div className="field">
               <label htmlFor={runsWithFieldId}>
-                Automatic runs use{" "}
+                Generation Method:{" "}
                 <span className="badge badge-accent">Coming soon</span>
               </label>
               {/* A placeholder until the agent exists (#56): nothing is saved. */}
               <select id={runsWithFieldId} value="baseline" disabled>
-                <option value="baseline">Baseline</option>
-                <option value="agent">Agent</option>
+                <option value="baseline">Smart</option>
+                <option value="agent">Agentic(Smarter)</option>
               </select>
               <span className={styles.hint}>
-                The agent will be able to run scheduled and low-pool refreshes.
+                Strategy used to generate titles using scheduled runs
               </span>
             </div>
           </div>
