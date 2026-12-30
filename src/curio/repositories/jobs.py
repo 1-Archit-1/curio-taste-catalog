@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from curio.db.models.jobs import Job, Run, RunEvent
 
 _TERMINAL_JOB_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
-# User-started triggers (`manual`, `preset_edit`) are claimed before background work (#49).
-FOREGROUND_TRIGGERS = ("manual", "preset_edit")
+# User-started triggers (`manual`, `preset_edit`, `connect`) are claimed before background
+# triggers (`low_pool`, `scheduled`, `activity`, `system`) (#49).
+FOREGROUND_TRIGGERS = ("manual", "preset_edit", "connect")
 
 
 async def enqueue_job(

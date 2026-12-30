@@ -2333,13 +2333,22 @@ async def test_claim_next_job_prioritizes_user_started_triggers(
     make_committed_user: Callable[[str], Awaitable[ProvisionedUser]],
     keypair: Keypair,
 ) -> None:
-    """User-started jobs (`manual`, `preset_edit`) are claimed ahead of older background jobs
-    (`low_pool`, `scheduled`), while same-priority jobs still claim oldest-first (#49)."""
+    """User-started jobs (`manual`, `preset_edit`, `connect`) are claimed ahead of older
+    background jobs (`low_pool`, `scheduled`, `activity`), while same-priority jobs still claim
+    oldest-first, and future `run_at` foreground jobs don't block due background work (#49)."""
+    from tests.integration.simkl_support import seed_connection
+
     provisioned = await make_committed_user("priority_user")
     user_id = provisioned.user.id
     await _save_committed_tmdb_key(audit_session_factory, user_id=user_id, keypair=keypair)
+    await seed_connection(audit_session_factory, keypair, user_id)
 
-    base = datetime.now(UTC) - timedelta(hours=1)
+    other_user = (await make_committed_user("priority_other_user")).user.id
+    await _save_committed_tmdb_key(audit_session_factory, user_id=other_user, keypair=keypair)
+    await seed_connection(audit_session_factory, keypair, other_user)
+
+    now = datetime.now(UTC)
+    base = now - timedelta(hours=1)
     async with audit_session_factory() as s:
         presets = [
             await catalogs_service.create_preset(
@@ -2354,28 +2363,57 @@ async def test_claim_next_job_prioritizes_user_started_triggers(
         scheduled_job = await jobs_service.enqueue_regenerate_job(
             s, user_id=user_id, preset_id=presets[1].id, trigger="scheduled"
         )
-        # Newer user-started jobs queued after.
-        manual_job = await jobs_service.enqueue_regenerate_job(
-            s, user_id=user_id, preset_id=presets[2].id, trigger="manual"
+        activity_sync_job = await jobs_service.enqueue_job(
+            s, user_id=other_user, job_kind="simkl_sync", trigger="activity"
+        )
+        # Newer user-started jobs queued after (across regenerate, lb_import, simkl_sync).
+        manual_import_job = await jobs_service.enqueue_job(
+            s, user_id=user_id, job_kind="lb_import", trigger="manual"
         )
         edit_job = await jobs_service.enqueue_regenerate_job(
-            s, user_id=user_id, preset_id=presets[3].id, trigger="preset_edit"
+            s, user_id=user_id, preset_id=presets[2].id, trigger="preset_edit"
         )
-        # Give each job deterministic due run_at ordering: background oldest, foreground newest.
-        for offset, jid in enumerate(
-            (low_pool_job.id, scheduled_job.id, manual_job.id, edit_job.id)
-        ):
+        connect_sync_job = await jobs_service.enqueue_job(
+            s, user_id=user_id, job_kind="simkl_sync", trigger="connect"
+        )
+        # A future-due foreground job must not block due background work.
+        future_manual_job = await jobs_service.enqueue_regenerate_job(
+            s, user_id=user_id, preset_id=presets[3].id, trigger="manual"
+        )
+        ordered_due = (
+            low_pool_job.id,
+            scheduled_job.id,
+            activity_sync_job.id,
+            manual_import_job.id,
+            edit_job.id,
+            connect_sync_job.id,
+        )
+        for offset, jid in enumerate(ordered_due):
             await s.execute(
                 update(Job).where(Job.id == jid).values(run_at=base + timedelta(minutes=offset))
             )
+        await s.execute(
+            update(Job)
+            .where(Job.id == future_manual_job.id)
+            .values(run_at=now + timedelta(minutes=10))
+        )
         await s.commit()
 
     claimed_ids: list[UUID] = []
-    for _ in range(4):
+    for _ in range(len(ordered_due)):
         async with audit_session_factory() as s:
             claimed = await jobs_repo.claim_next_job(s, worker_id="w-prio", lease_seconds=60)
             assert claimed is not None
             claimed_ids.append(claimed.job.id)
             await s.commit()
 
-    assert claimed_ids == [manual_job.id, edit_job.id, low_pool_job.id, scheduled_job.id]
+    assert claimed_ids == [
+        manual_import_job.id,
+        edit_job.id,
+        connect_sync_job.id,
+        low_pool_job.id,
+        scheduled_job.id,
+        activity_sync_job.id,
+    ]
+    async with audit_session_factory() as s:
+        assert await jobs_repo.claim_next_job(s, worker_id="w-prio", lease_seconds=60) is None
