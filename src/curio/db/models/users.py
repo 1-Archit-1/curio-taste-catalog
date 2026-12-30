@@ -46,6 +46,9 @@ class User(Base):
     monthly_token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The user's own model for `llm_provider`. NULL uses the server's default for the provider.
     llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The last catalog request or web app visit, written at most once an hour (#54). Scheduled work
+    # skips users inactive for `curio.schedules.ACTIVE_WINDOW`.
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

@@ -77,7 +77,14 @@ The short "feel" part of a recipe, matched against title embeddings. Shown to us
 _Avoid_: Vibe, description
 
 **Exhausted**:
-The state of a preset whose last run found too few titles it hadn't shown before. Automatic refills wait, longer after each such run, until a run finds enough or the recipe changes. Shown to users as "Out of new titles".
+The state of a preset whose last run found too few titles it hadn't shown before. Automatic refills and scheduled refreshes wait, longer after each such run, until a run finds enough, the recipe changes, or the user's history changes a lot (a new Letterboxd import or a full Simkl sync). Shown to users as "Out of new titles".
+
+**Refresh schedule**:
+How often a preset in a catalog slot regenerates on its own: weekly (the default), daily, or off. Shown to users as "Refresh".
+_Avoid_: Cron, refresh interval
+
+**Active user**:
+A user whose catalogs were requested by an addon app, or who used the web app, in the last 14 days. Scheduled work runs only for active users.
 
 ## Generation
 

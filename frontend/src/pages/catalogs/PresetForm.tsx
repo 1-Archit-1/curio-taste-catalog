@@ -8,6 +8,7 @@ import styles from "./PresetForm.module.css";
 type PresetOut = components["schemas"]["PresetOut"];
 type SourceOut = components["schemas"]["SourceOut"];
 type MediaType = PresetOut["media_type"];
+type RefreshSchedule = NonNullable<PresetOut["refresh_schedule"]>;
 
 const PROMPT_MAX = 300;
 
@@ -15,6 +16,12 @@ const PROMPT_EXAMPLES: Record<MediaType, string> = {
   movie: "e.g. 90s Korean thrillers under two hours, nothing too gory",
   series: "e.g. Slow-burn mysteries like Mare of Easttown",
 };
+
+const REFRESH_OPTIONS: { value: RefreshSchedule; label: string }[] = [
+  { value: "weekly", label: "Weekly" },
+  { value: "daily", label: "Daily" },
+  { value: "off", label: "Off" },
+];
 
 function parseOptionalRating(raw: string): number | null {
   const trimmed = raw.trim();
@@ -54,6 +61,9 @@ export function PresetForm({
   const [pickListId, setPickListId] = useState(
     preset?.pick_list_source_id ?? "",
   );
+  const [refreshSchedule, setRefreshSchedule] = useState<RefreshSchedule>(
+    preset?.refresh_schedule ?? "weekly",
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -82,6 +92,9 @@ export function PresetForm({
               ...(pickList !== (preset.pick_list_source_id ?? null)
                 ? { pick_list_source_id: pickList }
                 : {}),
+              ...(refreshSchedule !== preset.refresh_schedule
+                ? { refresh_schedule: refreshSchedule }
+                : {}),
               discard_recipe_edits: discardRecipeEdits,
             },
           })
@@ -92,6 +105,7 @@ export function PresetForm({
               min_rating: parseOptionalRating(minRating),
               prompt: trimmedPrompt || null,
               pick_list_source_id: pickList,
+              refresh_schedule: refreshSchedule,
             },
           });
       if (result.response.ok && result.data) {
@@ -123,6 +137,8 @@ export function PresetForm({
   const formId = "preset-form";
   const promptId = useId();
   const pickListFieldId = useId();
+  const refreshFieldId = useId();
+  const runsWithFieldId = useId();
 
   return (
     <>
@@ -253,6 +269,41 @@ export function PresetForm({
             </span>
           </div>
 
+          <div className={styles.pair}>
+            <div className="field">
+              <label htmlFor={refreshFieldId}>Refresh</label>
+              <select
+                id={refreshFieldId}
+                value={refreshSchedule}
+                onChange={(e) =>
+                  setRefreshSchedule(e.target.value as RefreshSchedule)
+                }
+              >
+                {REFRESH_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <span className={styles.hint}>
+                Only presets in a catalog slot refresh on their own.
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor={runsWithFieldId}>
+                Generation Method:{" "}
+                <span className="badge badge-accent">Coming soon</span>
+              </label>
+              {/* A placeholder until the agent exists (#56): nothing is saved. */}
+              <select id={runsWithFieldId} value="baseline" disabled>
+                <option value="baseline">Smart</option>
+                <option value="agent">Agentic(Smarter)</option>
+              </select>
+              <span className={styles.hint}>
+                Strategy used to generate titles using scheduled runs
+              </span>
+            </div>
+          </div>
           {error && (
             <p className="status err" role="alert">
               {error}

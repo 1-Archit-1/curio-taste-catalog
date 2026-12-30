@@ -31,6 +31,7 @@ from curio.db.models.catalogs import (
     Veto,
     WatchHistory,
 )
+from curio.db.models.users import User
 
 MediaType = Literal["movie", "series"]
 VetoKind = Literal["seen", "not_for_me"]
@@ -175,6 +176,7 @@ async def create_preset(
     pick_list_source_id: UUID | None = None,
     recipe: dict[str, Any] | None = None,
     recipe_status: str | None = None,
+    refresh_schedule: str = "weekly",
 ) -> CatalogPreset:
     stmt = (
         insert(CatalogPreset)
@@ -187,6 +189,7 @@ async def create_preset(
             pick_list_source_id=pick_list_source_id,
             recipe=recipe,
             recipe_status=recipe_status,
+            refresh_schedule=refresh_schedule,
         )
         .returning(CatalogPreset)
     )
@@ -206,6 +209,8 @@ async def update_preset(
     recipe_status: str | None | UnsetType = UNSET,
     recipe_error: str | None | UnsetType = UNSET,
     recipe_edited: bool | UnsetType = UNSET,
+    refresh_schedule: str | UnsetType = UNSET,
+    next_refresh_at: datetime | None | UnsetType = UNSET,
 ) -> CatalogPreset | None:
     supplied: dict[str, object] = {
         "name": name,
@@ -216,6 +221,8 @@ async def update_preset(
         "recipe_status": recipe_status,
         "recipe_error": recipe_error,
         "recipe_edited": recipe_edited,
+        "refresh_schedule": refresh_schedule,
+        "next_refresh_at": next_refresh_at,
     }
     values = {col: val for col, val in supplied.items() if not isinstance(val, UnsetType)}
     values["updated_at"] = func.now()
@@ -294,6 +301,63 @@ async def set_exhaustion(
         update(CatalogPreset)
         .where(CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id)
         .values(exhausted_streak=streak, exhausted_until=until)
+    )
+
+
+async def set_titles_refreshed(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    refreshed_at: datetime,
+    next_refresh_at: datetime | None,
+) -> None:
+    """Record that a run saved the preset's titles, and when the scheduler refreshes it next."""
+    await session.execute(
+        update(CatalogPreset)
+        .where(CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id)
+        .values(titles_refreshed_at=refreshed_at, next_refresh_at=next_refresh_at)
+    )
+
+
+async def set_next_refresh_at(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_id: UUID,
+    next_refresh_at: datetime | None,
+) -> None:
+    await session.execute(
+        update(CatalogPreset)
+        .where(CatalogPreset.user_id == user_id, CatalogPreset.id == preset_id)
+        .values(next_refresh_at=next_refresh_at)
+    )
+
+
+async def claim_due_preset(
+    session: AsyncSession, *, active_since: datetime
+) -> CatalogPreset | None:
+    """Lock one preset that is due a scheduled refresh: it has a schedule and a recipe, fills a
+    catalog slot, its `next_refresh_at` is unset or past, and its user was active since
+    `active_since`. `FOR UPDATE SKIP LOCKED` lets concurrent workers each take a different
+    preset; the caller pushes `next_refresh_at` out and commits to release it."""
+    slotted = exists().where(
+        CatalogSlot.user_id == CatalogPreset.user_id, CatalogSlot.preset_id == CatalogPreset.id
+    )
+    active = exists().where(User.id == CatalogPreset.user_id, User.last_active_at >= active_since)
+    return await session.scalar(
+        select(CatalogPreset)
+        .where(
+            CatalogPreset.refresh_schedule != "off",
+            CatalogPreset.recipe.is_not(None),
+            (CatalogPreset.next_refresh_at.is_(None))
+            | (CatalogPreset.next_refresh_at <= func.now()),
+            slotted,
+            active,
+        )
+        .order_by(CatalogPreset.next_refresh_at.asc().nullsfirst(), CatalogPreset.created_at)
+        .limit(1)
+        .with_for_update(skip_locked=True, of=CatalogPreset)
     )
 
 
@@ -500,6 +564,24 @@ async def count_remaining_titles(
             ~_is_excluded_preset_title(user_id),
             CatalogPreset.min_rating.is_(None) | (MediaItem.rating >= CatalogPreset.min_rating),
         )
+        .group_by(PresetTitle.preset_id)
+    )
+    return {preset_id: count for preset_id, count in (await session.execute(stmt)).all()}
+
+
+async def count_preset_titles(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    preset_ids: Sequence[UUID],
+) -> dict[UUID, int]:
+    """How many titles each preset's last run saved, served or not. Presets with none are left
+    out."""
+    if not preset_ids:
+        return {}
+    stmt = (
+        select(PresetTitle.preset_id, func.count())
+        .where(PresetTitle.user_id == user_id, PresetTitle.preset_id.in_(preset_ids))
         .group_by(PresetTitle.preset_id)
     )
     return {preset_id: count for preset_id, count in (await session.execute(stmt)).all()}

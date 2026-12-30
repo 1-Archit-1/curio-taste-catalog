@@ -78,6 +78,7 @@ describe("CatalogsPage", () => {
       name: "Korean Thrillers",
       media_type: "movie",
       prompt: "90s Korean thrillers",
+      refresh_schedule: "weekly",
     });
 
     // The new preset is selected; delete it.
@@ -265,5 +266,42 @@ describe("CatalogsPage", () => {
         discard_recipe_edits: true,
       }),
     );
+  });
+
+  it("saves the refresh schedule and shows the generation method as coming soon", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi({ presets: [makePreset()] });
+    renderCatalogs(api);
+
+    expect(await screen.findByText("Refresh: Weekly")).toBeInTheDocument();
+    expect(screen.getByText("Generation: Smart")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const refresh = screen.getByLabelText("Refresh");
+    expect(refresh).toHaveValue("weekly");
+    const generationMethod = screen.getByLabelText(/Generation Method:/);
+    expect(generationMethod).toBeDisabled();
+    expect(generationMethod).toHaveValue("baseline");
+    expect(screen.getByRole("option", { name: "Smart" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Agentic(Smarter)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Strategy used to generate titles using scheduled runs"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Coming soon")).toBeInTheDocument();
+
+    await user.selectOptions(refresh, "daily");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        api.sent("PATCH", `/api/presets/${PRESET_ID}`)[0]?.body,
+      ).toMatchObject({ refresh_schedule: "daily" }),
+    );
+    // The placeholder sends nothing.
+    expect(
+      api.sent("PATCH", `/api/presets/${PRESET_ID}`)[0]?.body,
+    ).not.toHaveProperty("automatic_runs");
+    expect(await screen.findByText("Refresh: Daily")).toBeInTheDocument();
   });
 });

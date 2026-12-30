@@ -105,6 +105,7 @@ from curio.db.models.jobs import Job, Run, RunEvent
 from curio.db.models.sources import ImportIssue
 from curio.db.models.users import User
 from curio.recipes import Recipe, RecipeStatus
+from curio.schedules import RefreshSchedule
 from curio.services import auth as auth_service
 from curio.services import catalogs as catalogs_service
 from curio.services import jobs as jobs_service
@@ -408,6 +409,8 @@ def _preset_to_out(preset: catalogs_service.CatalogPreset, *, remaining_count: i
         recipe_status=cast(RecipeStatus | None, preset.recipe_status),
         recipe_error=preset.recipe_error,
         recipe_edited=preset.recipe_edited,
+        refresh_schedule=cast(RefreshSchedule, preset.refresh_schedule),
+        titles_refreshed_at=preset.titles_refreshed_at,
         remaining_count=remaining_count,
         exhausted=preset.exhausted_streak > 0,
         exhausted_until=preset.exhausted_until,
@@ -504,6 +507,7 @@ async def create_preset(
             min_rating=payload.min_rating,
             prompt=payload.prompt,
             pick_list_source_id=payload.pick_list_source_id,
+            refresh_schedule=payload.refresh_schedule,
             compile_cooldown_seconds=settings.compile_cooldown_seconds,
         )
     except _PRESET_ERRORS as exc:
@@ -676,7 +680,7 @@ async def upsert_veto(
             media_type=media_type,
             tmdb_id=tmdb_id,
             kind=payload.kind,
-            low_pool_threshold=settings.low_pool_threshold,
+            low_pool_ratio=settings.low_pool_ratio,
         )
     except LookupError as exc:
         raise HTTPException(
@@ -1160,7 +1164,7 @@ async def refresh_source(
             user_id=user.id,
             settings=settings,
             on_history_changed=lambda s, user_id: jobs_service.refill_low_pools(
-                s, user_id=user_id, threshold=settings.low_pool_threshold
+                s, user_id=user_id, ratio=settings.low_pool_ratio
             ),
         )
     except sources_service.SourceNotFoundError as exc:

@@ -120,6 +120,10 @@ class CatalogPreset(Base):
             name="catalog_presets_ready_recipe_check",
         ),
         CheckConstraint("exhausted_streak >= 0", name="catalog_presets_exhausted_streak_check"),
+        CheckConstraint(
+            "refresh_schedule IN ('off', 'daily', 'weekly')",
+            name="catalog_presets_refresh_schedule_check",
+        ),
         # The linked Pick list is one of the user's own subscriptions, so unsubscribing clears it.
         # The role (`pick_list`) is checked in `services/catalogs.py`; changing a source's role
         # away from `pick_list` clears the link in `services/sources.py`.
@@ -160,6 +164,17 @@ class CatalogPreset(Base):
     # each such run. A productive run or a new recipe resets both.
     exhausted_streak: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     exhausted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How often the preset refreshes on its own while it is in a catalog slot (#54,
+    # `curio.schedules`): `off`, `daily` or `weekly`.
+    refresh_schedule: Mapped[str] = mapped_column(Text, server_default=text("'weekly'"))
+    # When a run last saved the preset's titles. NULL: never generated.
+    titles_refreshed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # When the scheduler refreshes the preset next: one schedule interval after its titles were
+    # saved, not before `exhausted_until`. NULL with a schedule: due now. Claiming a due preset
+    # pushes it one interval out, so a failing refresh waits instead of retrying every loop.
+    next_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),

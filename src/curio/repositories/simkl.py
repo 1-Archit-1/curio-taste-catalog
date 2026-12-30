@@ -6,11 +6,13 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from curio.db.models.jobs import Job
 from curio.db.models.simkl import SimklConnection, SimklOAuthState, SimklRevocation
+from curio.db.models.users import User
 
 # --- OAuth states -----------------------------------------------------------------------------
 
@@ -176,6 +178,48 @@ async def record_sync_failure(
         stmt = stmt.where(SimklConnection.grant_id == expected_grant_id)
     result = await session.execute(stmt.values(**values))
     return (result.rowcount or 0) > 0
+
+
+def _sync_not_queued_since(queued_after: datetime) -> ColumnElement[bool]:
+    """No `simkl_sync` job of the connection's user was queued after `queued_after`, and none is
+    still active (a long-queued or paused one counts as recent)."""
+    return ~exists().where(
+        Job.user_id == SimklConnection.user_id,
+        Job.job_kind == "simkl_sync",
+        or_(Job.created_at > queued_after, Job.status.in_(("queued", "running", "paused"))),
+    )
+
+
+async def get_connection_due_sync(
+    session: AsyncSession, *, user_id: UUID, queued_after: datetime
+) -> SimklConnection | None:
+    """The user's connection if it can sync and no sync was queued after `queued_after`."""
+    return await session.scalar(
+        select(SimklConnection).where(
+            SimklConnection.user_id == user_id,
+            SimklConnection.needs_reconnect.is_(False),
+            _sync_not_queued_since(queued_after),
+        )
+    )
+
+
+async def claim_connection_due_sync(
+    session: AsyncSession, *, queued_after: datetime, active_since: datetime
+) -> SimklConnection | None:
+    """Lock one connection of a user active since `active_since` that can sync and had no sync
+    queued after `queued_after`. `FOR UPDATE SKIP LOCKED` lets concurrent workers each take a
+    different one; the sync the caller queues makes it not due, and committing releases it."""
+    return await session.scalar(
+        select(SimklConnection)
+        .where(
+            SimklConnection.needs_reconnect.is_(False),
+            exists().where(User.id == SimklConnection.user_id, User.last_active_at >= active_since),
+            _sync_not_queued_since(queued_after),
+        )
+        .order_by(SimklConnection.last_synced_at.asc().nullsfirst())
+        .limit(1)
+        .with_for_update(skip_locked=True, of=SimklConnection)
+    )
 
 
 async def clear_activities_snapshot(session: AsyncSession, *, user_id: UUID) -> None:

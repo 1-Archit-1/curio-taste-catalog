@@ -948,6 +948,12 @@ export interface components {
             pick_list_source_id?: string | null;
             /** Prompt */
             prompt?: string | null;
+            /**
+             * Refresh Schedule
+             * @default weekly
+             * @enum {string}
+             */
+            refresh_schedule: "off" | "daily" | "weekly";
         };
         /** PresetListResponse */
         PresetListResponse: {
@@ -997,10 +1003,18 @@ export interface components {
             /** Recipe Status */
             recipe_status?: ("compiling" | "ready" | "failed") | null;
             /**
+             * Refresh Schedule
+             * @default weekly
+             * @enum {string}
+             */
+            refresh_schedule: "off" | "daily" | "weekly";
+            /**
              * Remaining Count
              * @default 0
              */
             remaining_count: number;
+            /** Titles Refreshed At */
+            titles_refreshed_at?: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -1065,6 +1079,11 @@ export interface components {
             pick_list_source_id?: string | null;
             /** Prompt */
             prompt?: string | null;
+            /**
+             * Refresh Schedule
+             * @enum {string}
+             */
+            refresh_schedule?: "off" | "daily" | "weekly";
         };
         /**
          * Recipe

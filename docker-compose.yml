@@ -21,7 +21,7 @@ x-app-env: &app-env
   COMPILE_COOLDOWN_SECONDS: ${COMPILE_COOLDOWN_SECONDS:-}
   # Pool depletion (#7). The API checks for low pools after a veto or an RSS refresh, the
   # worker after a sync, an import or an RSS poll, and the worker marks presets exhausted.
-  LOW_POOL_THRESHOLD: ${LOW_POOL_THRESHOLD:-}
+  LOW_POOL_RATIO: ${LOW_POOL_RATIO:-}
   EXHAUSTED_MIN_NEW_TITLES: ${EXHAUSTED_MIN_NEW_TITLES:-}
   EXHAUSTED_BACKOFF_HOURS: ${EXHAUSTED_BACKOFF_HOURS:-}
   EXHAUSTED_BACKOFF_MAX_HOURS: ${EXHAUSTED_BACKOFF_MAX_HOURS:-}

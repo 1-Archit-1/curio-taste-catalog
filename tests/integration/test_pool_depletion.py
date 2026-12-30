@@ -72,7 +72,8 @@ async def _preset(
     slot_id: str | None = "curio_movie_1",
     min_rating: float | None = None,
 ) -> UUID:
-    """A blank-prompt movie preset (ready `taste_led` recipe), optionally put in a slot."""
+    """A blank-prompt movie preset (ready `taste_led` recipe), optionally put in a slot. It counts
+    as just generated, so putting it in the slot doesn't queue a `scheduled` regenerate."""
     async with sf() as s:
         preset = await catalogs_service.create_preset(
             s,
@@ -80,6 +81,13 @@ async def _preset(
             name=f"Preset {uuid4().hex[:6]}",
             media_type="movie",
             min_rating=min_rating,
+        )
+        await catalogs_repo.set_titles_refreshed(
+            s,
+            user_id=user_id,
+            preset_id=preset.id,
+            refreshed_at=datetime.now(UTC),
+            next_refresh_at=None,
         )
         if slot_id is not None:
             await catalogs_service.assign_slot(
@@ -149,11 +157,18 @@ async def test_runs_that_find_too_few_new_titles_back_off_until_a_new_recipe(
         s.add(WatchHistory(user_id=user_id, media_type="movie", tmdb_id=81000, rating=9.0))
         await s.commit()
     preset_id = await _preset(sf, user_id, slot_id=None)
+    async with sf() as s:
+        await catalogs_repo.update_preset(
+            s, user_id=user_id, preset_id=preset_id, refresh_schedule="daily"
+        )
+        await s.commit()
 
-    # The first run fills the preset: every title is new.
+    # The first run fills the preset: every title is new. The next refresh is a day later.
     await _regenerate(sf, settings, user_id, preset_id)
     preset = await _preset_row(sf, preset_id)
     assert (preset.exhausted_streak, preset.exhausted_until) == (0, None)
+    assert preset.titles_refreshed_at is not None
+    assert preset.next_refresh_at == preset.titles_refreshed_at + timedelta(days=1)
 
     # The same pool again: nothing new, so automatic refills wait a day, then two.
     before = datetime.now(UTC)
@@ -166,6 +181,8 @@ async def test_runs_that_find_too_few_new_titles_back_off_until_a_new_recipe(
     preset = await _preset_row(sf, preset_id)
     assert preset.exhausted_streak == 2 and preset.exhausted_until is not None
     assert preset.exhausted_until >= before + timedelta(hours=48)
+    # A daily refresh would come sooner, so the wait decides the next scheduled refresh.
+    assert preset.next_refresh_at == preset.exhausted_until
 
     await login(committed_client, user.login_token)
     listed = (await committed_client.get("/api/presets")).json()["presets"]
@@ -198,13 +215,17 @@ async def test_low_pool_refills_only_slotted_presets_that_run_low_and_are_not_wa
     sf = audit_session_factory
     user_id = (await _user(sf, make_committed_user, keypair)).user.id
     full = list(range(82000, 82030))
-    low = await _preset(sf, user_id, slot_id="curio_movie_1")
+    good = list(range(82100, 82114))
+    # 14 of its 30 saved titles still pass its minimum rating: under half, so it runs low.
+    low = await _preset(sf, user_id, slot_id="curio_movie_1", min_rating=7.5)
     plenty = await _preset(sf, user_id, slot_id="curio_movie_2")
+    # Empty, so low, but waiting out an exhausted backoff.
     waiting = await _preset(sf, user_id, slot_id="curio_movie_3")
     unslotted = await _preset(sf, user_id, slot_id=None)
     for preset_id in (plenty, unslotted):
         await _give_titles(sf, user_id, preset_id, full, rating=7.0)
-    await _give_titles(sf, user_id, low, full[:24], rating=7.0)
+    await _give_titles(sf, user_id, low, good, rating=8.0)
+    await _give_titles(sf, user_id, low, good + full[:16])
     async with sf() as s:
         await catalogs_repo.set_exhaustion(
             s,
@@ -213,7 +234,7 @@ async def test_low_pool_refills_only_slotted_presets_that_run_low_and_are_not_wa
             streak=1,
             until=datetime.now(UTC) + timedelta(hours=1),
         )
-        queued = await jobs_service.refill_low_pools(s, user_id=user_id, threshold=25)
+        queued = await jobs_service.refill_low_pools(s, user_id=user_id, ratio=0.5)
         await s.commit()
 
     assert [j.preset_id for j in queued] == [low]
@@ -227,7 +248,7 @@ async def test_low_pool_refills_only_slotted_presets_that_run_low_and_are_not_wa
             streak=1,
             until=datetime.now(UTC) - timedelta(minutes=1),
         )
-        queued = await jobs_service.refill_low_pools(s, user_id=user_id, threshold=25)
+        queued = await jobs_service.refill_low_pools(s, user_id=user_id, ratio=0.5)
         await s.commit()
     assert [j.preset_id for j in queued] == [waiting]
 
@@ -245,6 +266,7 @@ async def test_remaining_titles_skip_vetoed_and_low_rated_ones_and_a_veto_can_re
             s, user_id=user_id, preset_ids=[preset_id]
         )
     assert counts == {preset_id: 26}  # 83026-83029 are below the minimum rating
+    # Low under 0.82 x 30 saved titles = 24.6 remaining.
 
     async with sf() as s:
         await catalogs_service.upsert_veto(
@@ -253,7 +275,7 @@ async def test_remaining_titles_skip_vetoed_and_low_rated_ones_and_a_veto_can_re
             media_type="movie",
             tmdb_id=83000,
             kind="seen",
-            low_pool_threshold=25,
+            low_pool_ratio=0.82,
         )
         await s.commit()
     assert await _active_regenerate(sf, user_id, preset_id) is None  # 25 left: not low yet
@@ -265,7 +287,7 @@ async def test_remaining_titles_skip_vetoed_and_low_rated_ones_and_a_veto_can_re
             media_type="movie",
             tmdb_id=83001,
             kind="not_for_me",
-            low_pool_threshold=25,
+            low_pool_ratio=0.82,
         )
         await s.commit()
     job = await _active_regenerate(sf, user_id, preset_id)
@@ -303,7 +325,7 @@ async def test_an_rss_poll_refills_its_self_subscribers_presets(
         await s.commit()
 
     async def refill(session: AsyncSession, uid: UUID) -> None:
-        await jobs_service.refill_low_pools(session, user_id=uid, threshold=25)
+        await jobs_service.refill_low_pools(session, user_id=uid, ratio=0.5)
 
     assert await sources_service.poll_due_rss_sources(
         sf,

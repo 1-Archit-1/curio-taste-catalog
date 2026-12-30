@@ -29,6 +29,12 @@ const MEDIA_LABELS: Record<PresetOut["media_type"], string> = {
   series: "Series",
 };
 
+const REFRESH_LABELS: Record<PresetOut["refresh_schedule"], string> = {
+  weekly: "Weekly",
+  daily: "Daily",
+  off: "Off",
+};
+
 /** "new" opens the create form; a preset ID opens its edit form. */
 type FormTarget = "new" | string | null;
 
@@ -446,6 +452,10 @@ export function CatalogsPage() {
                     Rated {selectedPreset.min_rating.toFixed(1)}+
                   </span>
                 )}
+                <span className="muted">
+                  Refresh: {REFRESH_LABELS[selectedPreset.refresh_schedule]}
+                </span>
+                <span className="muted">Generation: Smart</span>
               </div>
             </div>
             <div className="row">
