@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from curio.api.job_events import JobEventHub
 from curio.db.models.users import User
 from curio.services import auth as auth_service
+from curio.services import upkeep as upkeep_service
 from curio.settings import Settings
 
 
@@ -60,9 +61,12 @@ async def require_user(
     request: Request,
     session: DbSession,
     settings: AppSettings,
-) -> User:
-    """Authenticate a control-plane request via its HttpOnly session cookie."""
-    return await authenticate_request(request, session, settings)
+) -> AsyncIterator[User]:
+    """Authenticate a control-plane request via its HttpOnly session cookie. A web app visit
+    counts as activity (#54). Recorded after the route succeeds so a manual sync runs first."""
+    user = await authenticate_request(request, session, settings)
+    yield user
+    await upkeep_service.record_activity(session, user_id=user.id)
 
 
 def get_job_event_hub(request: Request) -> JobEventHub:

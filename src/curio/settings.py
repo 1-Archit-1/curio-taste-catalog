@@ -39,7 +39,7 @@ _BLANK_MEANS_DEFAULT = frozenset(
         "baseline_disliked_limit",
         "baseline_taste_rec_seeds",
         "baseline_inspiration_min_rating",
-        "low_pool_threshold",
+        "low_pool_ratio",
         "exhausted_min_new_titles",
         "exhausted_backoff_hours",
         "exhausted_backoff_max_hours",
@@ -152,9 +152,11 @@ class Settings(BaseSettings):
     baseline_taste_rec_seeds: int = Field(default=5, ge=1, le=50)
     # Inspiration sources add titles they rated at least this (0-10) to the pool.
     baseline_inspiration_min_rating: float = Field(default=8.0, ge=0, le=10)
-    # Pool depletion (#7). A preset in a catalog slot with fewer remaining titles than this is
-    # refilled automatically (trigger `low_pool`) after a sync, an import, an RSS poll or a veto.
-    low_pool_threshold: int = Field(default=25, ge=0, le=50)
+    # Pool depletion (#7, #54). A preset in a catalog slot is low when its remaining titles are
+    # fewer than this share of the titles its last run saved (an empty preset is always low). Low
+    # presets refill automatically (trigger `low_pool`) after a sync, an import, an RSS poll or a
+    # veto. 0.5: a preset of 50 refills under 25, one of 10 under 5.
+    low_pool_ratio: float = Field(default=0.5, ge=0, le=1)
     # A run that adds fewer titles than this that weren't in the preset before marks the preset
     # exhausted ("Out of new titles"). Its automatic refills then wait `exhausted_backoff_hours`,
     # doubling with each such run in a row, up to `exhausted_backoff_max_hours`. The default 1 means

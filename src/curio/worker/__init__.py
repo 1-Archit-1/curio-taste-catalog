@@ -18,6 +18,7 @@ from curio.services import health as health_service
 from curio.services import jobs as jobs_service
 from curio.services import media as media_service
 from curio.services import sources as sources_service
+from curio.services import upkeep as upkeep_service
 from curio.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -48,9 +49,10 @@ async def _wait(stop: asyncio.Event, seconds: float) -> None:
 async def run(settings: Settings, stop: asyncio.Event) -> None:
     """Poll and process queued jobs until `stop` is set.
 
-    The process runs two slots side by side: the main slot takes any job kind and polls RSS
-    sources, and the compile slot takes only `compile` jobs, so a prompt compile doesn't wait
-    behind a long import or sync (#48). Both slots share the engine and the TMDB rate limiter.
+    The process runs two slots side by side: the main slot takes any job kind, polls RSS
+    sources and queues scheduled work (#54), and the compile slot takes only `compile` jobs,
+    so a prompt compile doesn't wait behind a long import or sync (#48). Both slots share the
+    engine and the TMDB rate limiter.
     """
     engine = create_engine(settings)
     session_factory = create_session_factory(engine)
@@ -80,9 +82,7 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
                 return
 
     async def refill_low_pools(session: AsyncSession, user_id: UUID) -> None:
-        await jobs_service.refill_low_pools(
-            session, user_id=user_id, threshold=settings.low_pool_threshold
-        )
+        await jobs_service.refill_low_pools(session, user_id=user_id, ratio=settings.low_pool_ratio)
 
     async def main_slot() -> None:
         last_heartbeat = 0.0
@@ -108,6 +108,13 @@ async def run(settings: Settings, stop: asyncio.Event) -> None:
                         raise
                     except Exception:
                         log.exception("worker: unexpected error while polling RSS sources")
+                if not stop.is_set():
+                    try:
+                        await upkeep_service.queue_due_work(session_factory)
+                    except _DATABASE_ERRORS:
+                        raise
+                    except Exception:
+                        log.exception("worker: unexpected error while queueing scheduled work")
             except _DATABASE_ERRORS as exc:
                 log.warning("worker database error: %s", exc)
             await _wait(stop, poll_timeout)

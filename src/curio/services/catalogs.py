@@ -3,12 +3,14 @@
 import asyncio
 import logging
 from collections.abc import Sequence
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 from urllib.parse import unquote
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from curio import schedules
 from curio.db.models.catalogs import CatalogPreset, Veto
 from curio.db.models.jobs import Job
 from curio.recipes import Recipe, blank_recipe
@@ -121,6 +123,12 @@ async def get_preset(
     return await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
 
 
+def _check_refresh_schedule(refresh_schedule: str) -> schedules.RefreshSchedule:
+    if refresh_schedule not in schedules.REFRESH_SCHEDULES:
+        raise ValueError(f"invalid refresh_schedule '{refresh_schedule}'")
+    return cast(schedules.RefreshSchedule, refresh_schedule)
+
+
 def _normalize_prompt(prompt: str | None) -> str | None:
     """A blank prompt is stored as NULL."""
     if prompt is None:
@@ -143,12 +151,14 @@ async def create_preset(
     min_rating: float | None = None,
     prompt: str | None = None,
     pick_list_source_id: UUID | None = None,
+    refresh_schedule: str = schedules.DEFAULT_REFRESH_SCHEDULE,
     compile_cooldown_seconds: int = 0,
 ) -> CatalogPreset:
     """Create a preset. A blank prompt gets the ready `taste_led` recipe at once (no LLM); any
     other prompt enqueues a `compile` job, which needs the TMDB and LLM keys."""
     if media_type not in VALID_MEDIA_TYPES:
         raise ValueError(f"invalid media_type '{media_type}'")
+    _check_refresh_schedule(refresh_schedule)
     cleaned_name = name.strip()
     if not cleaned_name:
         raise ValueError("preset name cannot be empty")
@@ -168,6 +178,7 @@ async def create_preset(
             pick_list_source_id=pick_list_source_id,
             recipe=blank_recipe().model_dump(mode="json") if blank else None,
             recipe_status="ready" if blank else "compiling",
+            refresh_schedule=refresh_schedule,
         )
         if not blank:
             await jobs_service.enqueue_compile_job(
@@ -188,6 +199,7 @@ async def update_preset(
     min_rating: float | None | UnsetType = UNSET,
     prompt: str | None | UnsetType = UNSET,
     pick_list_source_id: UUID | None | UnsetType = UNSET,
+    refresh_schedule: str | UnsetType = UNSET,
     discard_recipe_edits: bool = False,
     compile_cooldown_seconds: int = 0,
 ) -> CatalogPreset | None:
@@ -196,7 +208,8 @@ async def update_preset(
     Changing the prompt of a hand-edited recipe raises `RecipeEditsWouldBeLostError` unless
     `discard_recipe_edits` is set (ADR 0008 §2). Clearing the prompt replaces the recipe with the
     blank `taste_led` one. Any other new prompt enqueues a `compile`; the previous recipe, and any
-    hand edits, stay until that compile succeeds.
+    hand edits, stay until that compile succeeds. A new refresh schedule moves the next scheduled
+    refresh to one new interval after the titles were saved.
     """
     if not isinstance(name, UnsetType):
         name = name.strip()
@@ -209,6 +222,18 @@ async def update_preset(
     recipe_error: str | None | UnsetType = UNSET
     recipe_edited: bool | UnsetType = UNSET
     compile_needed = False
+    next_refresh_at: datetime | None | UnsetType = UNSET
+    if not isinstance(refresh_schedule, UnsetType):
+        schedule = _check_refresh_schedule(refresh_schedule)
+        current = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
+        if current is None:
+            return None
+        if schedule != current.refresh_schedule:
+            next_refresh_at = schedules.next_refresh_at(
+                schedule,
+                refreshed_at=current.titles_refreshed_at,
+                exhausted_until=current.exhausted_until,
+            )
     if not isinstance(prompt, UnsetType):
         prompt = _normalize_prompt(prompt)
         current = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
@@ -239,6 +264,8 @@ async def update_preset(
             recipe_status=recipe_status,
             recipe_error=recipe_error,
             recipe_edited=recipe_edited,
+            refresh_schedule=refresh_schedule,
+            next_refresh_at=next_refresh_at,
         )
         if updated is not None and compile_needed:
             await jobs_service.enqueue_compile_job(
@@ -358,7 +385,11 @@ async def assign_slot(
     slot_id: str,
     preset_id: UUID | None,
 ) -> SlotRow:
+    """Put a preset into a slot (or empty it). A preset whose titles are older than its refresh
+    schedule, or that was never generated, regenerates at once (trigger `scheduled`), unless it
+    is waiting out an exhausted backoff."""
     slot_def = _require_slot(slot_id)
+    preset: CatalogPreset | None = None
     if preset_id is not None:
         preset = await catalogs_repo.get_preset(session, user_id=user_id, preset_id=preset_id)
         if preset is None:
@@ -368,12 +399,22 @@ async def assign_slot(
                 f"preset media_type '{preset.media_type}' does not match "
                 f"slot '{slot_id}' media_type '{slot_def.media_type}'"
             )
-    return await catalogs_repo.assign_slot(
+    slot = await catalogs_repo.assign_slot(
         session,
         user_id=user_id,
         slot_id=slot_id,
         preset_id=preset_id,
     )
+    if preset is not None and schedules.refresh_due(
+        cast(schedules.RefreshSchedule, preset.refresh_schedule),
+        refreshed_at=preset.titles_refreshed_at,
+        exhausted_until=preset.exhausted_until,
+        now=datetime.now(UTC),
+    ):
+        await jobs_service.regenerate_if_possible(
+            session, user_id=user_id, preset_id=preset.id, trigger="scheduled"
+        )
+    return slot
 
 
 async def list_preset_titles(
@@ -422,7 +463,7 @@ async def upsert_veto(
     media_type: str,
     tmdb_id: int,
     kind: str,
-    low_pool_threshold: int,
+    low_pool_ratio: float,
 ) -> Veto:
     """Veto a title, then refill the user's presets in a slot that run low because of it."""
     if kind not in VALID_VETO_KINDS:
@@ -436,7 +477,7 @@ async def upsert_veto(
         tmdb_id=tmdb_id,
         kind=kind,
     )
-    await jobs_service.refill_low_pools(session, user_id=user_id, threshold=low_pool_threshold)
+    await jobs_service.refill_low_pools(session, user_id=user_id, ratio=low_pool_ratio)
     return veto
 
 

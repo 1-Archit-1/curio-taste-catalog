@@ -78,6 +78,7 @@ describe("CatalogsPage", () => {
       name: "Korean Thrillers",
       media_type: "movie",
       prompt: "90s Korean thrillers",
+      refresh_schedule: "weekly",
     });
 
     // The new preset is selected; delete it.
@@ -265,5 +266,31 @@ describe("CatalogsPage", () => {
         discard_recipe_edits: true,
       }),
     );
+  });
+
+  it("saves the refresh schedule and shows the agent choice as coming soon", async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi({ presets: [makePreset()] });
+    renderCatalogs(api);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const refresh = screen.getByLabelText("Refresh");
+    expect(refresh).toHaveValue("weekly");
+    const runsWith = screen.getByLabelText(/Automatic runs use/);
+    expect(runsWith).toBeDisabled();
+    expect(runsWith).toHaveValue("baseline");
+    expect(screen.getByText("Coming soon")).toBeInTheDocument();
+
+    await user.selectOptions(refresh, "daily");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        api.sent("PATCH", `/api/presets/${PRESET_ID}`)[0]?.body,
+      ).toMatchObject({ refresh_schedule: "daily" }),
+    );
+    // The placeholder sends nothing.
+    expect(
+      api.sent("PATCH", `/api/presets/${PRESET_ID}`)[0]?.body,
+    ).not.toHaveProperty("automatic_runs");
   });
 });

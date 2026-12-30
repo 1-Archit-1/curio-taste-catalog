@@ -1,8 +1,9 @@
 """User persistence using SQLAlchemy 2.0."""
 
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from curio.db.models.users import User
@@ -83,3 +84,23 @@ async def update_user_settings(
         .execution_options(populate_existing=True)
     )
     return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def touch_last_active(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    stale_before: datetime,
+) -> bool:
+    """Set `last_active_at` to now unless it is already newer than `stale_before`. Returns whether
+    it was written. Matching no row takes no lock, so most calls cost one index lookup."""
+    stmt = (
+        update(User)
+        .where(
+            User.id == user_id,
+            or_(User.last_active_at.is_(None), User.last_active_at < stale_before),
+        )
+        .values(last_active_at=func.now())
+        .returning(User.id)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none() is not None

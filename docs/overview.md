@@ -16,7 +16,7 @@ Each user brings their own keys: a TMDB key (required) and, optionally, an LLM k
 
 You connect **taste sources** in the Taste Sources tab:
 
-- **Simkl**, through OAuth. Curio syncs your library, ratings and statuses (watched, watching, dropped, plan to watch).
+- **Simkl**, through OAuth. Curio syncs your library, ratings and statuses (watched, watching, dropped, plan to watch): when you connect or press Sync now, when you open your catalogs or Curio (at most every 6 hours), and once a day while you use Curio.
 - **A Letterboxd diary RSS feed.** It's public and polled every few hours.
 - **A Letterboxd export ZIP** (ratings, diary, lists). It's matched to TMDB titles in a background job.
 
@@ -87,7 +87,7 @@ The prompt type decides how much of the pool each source supplies. A source with
 
 The filters decide what's allowed, TMDB decides what's considered, and the mood text helps decide the order. TMDB can't search by vector, so the embedding ranks the pool and doesn't find titles itself. Searching Curio's own cache by vector is planned for later.
 
-This **baseline** pipeline calls no chat LLM, so it needs only your TMDB key. It also refills presets automatically when they run low, for example after you watch or veto titles. If a run stops finding new titles, the preset is marked **exhausted** (shown as "Out of new titles") and automatic refills wait a day before trying again, then longer each time, up to 30 days. A run that finds new titles, or a change to the prompt, ends the wait.
+This **baseline** pipeline calls no chat LLM, so it needs only your TMDB key. It also refills presets in a catalog slot automatically when they run low (fewer than half the titles the last run saved are left), for example after you watch or veto titles, and refreshes them on their **Refresh** schedule (weekly by default, or daily, or off). Scheduled work stops for accounts that haven't opened their catalogs or Curio in 14 days, and starts again when they do. If a run stops finding new titles, the preset is marked **exhausted** (shown as "Out of new titles") and automatic refills and refreshes wait a day before trying again, then longer each time, up to 30 days. A run that finds new titles, a change to the prompt, a new Letterboxd import or a full Simkl sync ends the wait.
 
 ### 6. Your app shows the catalogs (Built)
 

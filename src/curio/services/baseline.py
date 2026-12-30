@@ -29,6 +29,7 @@ from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from curio import schedules
 from curio.clients.ratelimit import RateLimiter
 from curio.clients.tmdb import MediaType, TmdbClient, TmdbRef
 from curio.db.models.catalogs import CatalogPreset, MediaItem
@@ -364,11 +365,24 @@ async def _save_titles(
         session, user_id=job.user_id, preset_id=job.preset_id
     )
     new_count = sum(1 for key in picked if key not in previous)
+    now = datetime.now(UTC)
     streak, until = exhaustion_after_run(
-        current.exhausted_streak, new_count, now=datetime.now(UTC), settings=settings
+        current.exhausted_streak, new_count, now=now, settings=settings
     )
     await catalogs_repo.set_exhaustion(
         session, user_id=job.user_id, preset_id=job.preset_id, streak=streak, until=until
+    )
+    # Any saved run restarts the schedule; an exhausted preset's wait can push it further out.
+    await catalogs_repo.set_titles_refreshed(
+        session,
+        user_id=job.user_id,
+        preset_id=job.preset_id,
+        refreshed_at=now,
+        next_refresh_at=schedules.next_refresh_at(
+            cast(schedules.RefreshSchedule, current.refresh_schedule),
+            refreshed_at=now,
+            exhausted_until=until,
+        ),
     )
     await catalogs_repo.replace_preset_titles(
         session,

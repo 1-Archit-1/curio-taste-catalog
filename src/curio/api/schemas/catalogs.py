@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from curio.recipes import PROMPT_MAX_LENGTH, Recipe, RecipeStatus
+from curio.schedules import DEFAULT_REFRESH_SCHEDULE, RefreshSchedule
 
 MediaType = Literal["movie", "series"]
 VetoKind = Literal["seen", "not_for_me"]
@@ -30,6 +31,8 @@ class PresetCreateRequest(BaseModel):
     # Blank or omitted: the preset follows the user's taste alone (a ready `taste_led` recipe).
     prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
     pick_list_source_id: UUID | None = None
+    # How often the preset refreshes on its own while it is in a catalog slot.
+    refresh_schedule: RefreshSchedule = DEFAULT_REFRESH_SCHEDULE
 
     @field_validator("name")
     @classmethod
@@ -46,6 +49,8 @@ class PresetUpdateRequest(BaseModel):
     min_rating: float | None = Field(default=None, ge=0.0, le=10.0)
     prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
     pick_list_source_id: UUID | None = None
+    # Optional but not nullable, like `name`.
+    refresh_schedule: RefreshSchedule = Field(default=None)  # type: ignore[assignment]
     # Required to change the prompt of a hand-edited recipe (`recipe_edited`); otherwise 409.
     discard_recipe_edits: bool = False
 
@@ -69,8 +74,13 @@ class PresetOut(BaseModel):
     recipe_status: RecipeStatus | None = None
     recipe_error: str | None = None
     recipe_edited: bool = False
+    # How often the preset refreshes on its own while it is in a catalog slot (#54).
+    refresh_schedule: RefreshSchedule = DEFAULT_REFRESH_SCHEDULE
+    # When the preset's titles were last saved; `null` if it was never generated.
+    titles_refreshed_at: datetime | None = None
     # Preset titles that can still be served (not watched, dropped or vetoed, at least
-    # `min_rating`). Below `LOW_POOL_THRESHOLD`, a preset in a catalog slot refills automatically.
+    # `min_rating`). Below `LOW_POOL_RATIO` of the titles its last run saved, a preset in a
+    # catalog slot refills automatically.
     remaining_count: int = 0
     # "Out of new titles": the last run added too few new titles. Automatic refills wait until
     # `exhausted_until`; Regenerate still works, and a new recipe clears it.

@@ -14,6 +14,7 @@ from fastapi.routing import APIRoute
 from curio import ADDON_NAME, __version__
 from curio.api.deps import AppSettings, DbSession
 from curio.services import catalogs as catalogs_service
+from curio.services import upkeep as upkeep_service
 from curio.services import users as users_service
 
 _ADDON_CORS_HEADERS = {
@@ -130,6 +131,8 @@ async def _serve_catalog(
     user = await users_service.resolve_user_by_addon_token(session, addon_token=addon_token)
     if user is None:
         return JSONResponse({"detail": "Addon not found."}, status_code=404)
+    # Opening the home screen in an addon app counts as activity (#54).
+    await upkeep_service.record_activity(session, user_id=user.id)
 
     slot_def = catalogs_service.FIXED_SLOTS_BY_ID.get(catalog_id)
     if slot_def is None or slot_def.media_type != media_type:

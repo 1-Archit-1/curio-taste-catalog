@@ -44,6 +44,8 @@ export function makePreset(overrides: Partial<PresetOut> = {}): PresetOut {
     recipe_status: null,
     recipe_error: null,
     recipe_edited: false,
+    refresh_schedule: "weekly",
+    titles_refreshed_at: null,
     remaining_count: 0,
     exhausted: false,
     exhausted_until: null,
@@ -210,6 +212,8 @@ export function createFakeApi(initial: Partial<FakeApiState> = {}) {
           (body.pick_list_source_id as string | null) ?? null,
         recipe: prompt ? null : TASTE_LED,
         recipe_status: prompt ? "compiling" : null,
+        refresh_schedule:
+          (body.refresh_schedule as PresetOut["refresh_schedule"]) ?? "weekly",
       });
       state.presets = [...state.presets, created];
       return jsonResponse(created, 201);

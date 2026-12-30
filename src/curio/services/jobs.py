@@ -13,12 +13,13 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from curio import schedules
 from curio.clients.embeddings import EmbeddingError
 from curio.clients.letterboxd import LetterboxdError
 from curio.clients.llm import LlmAuthError, LlmError, LlmUnavailableError
@@ -205,14 +206,17 @@ async def _run_lb_import(ctx: JobContext) -> StepEvent | None:
         )
     except (LetterboxdError, sources_service.ImportJobInputError) as exc:
         raise PermanentJobError(str(exc)) from exc
-    await refill_low_pools(
-        ctx.session, user_id=ctx.job.user_id, threshold=ctx.settings.low_pool_threshold
-    )
+    # A new export can change the history a lot, so an exhausted preset may find titles again.
+    await clear_exhaustion(ctx.session, user_id=ctx.job.user_id)
+    await refill_low_pools(ctx.session, user_id=ctx.job.user_id, ratio=ctx.settings.low_pool_ratio)
     return result
 
 
 async def _run_simkl_sync(ctx: JobContext) -> StepEvent | None:
     """Pull the user's Simkl library. A rejected grant pauses the job (`SimklAuthError`)."""
+    connection = await simkl_repo.get_connection(ctx.session, user_id=ctx.job.user_id)
+    # No snapshot: the first sync after connecting, or a full resync, pulls the whole library.
+    full_sync = connection is not None and connection.activities_snapshot is None
     try:
         result = await simkl_sync.run_sync_job(
             ctx.session,
@@ -226,8 +230,11 @@ async def _run_simkl_sync(ctx: JobContext) -> StepEvent | None:
             raise PermanentJobError(str(exc)) from exc
         raise
     if result is not None:  # `None`: nothing was synced (no connection, or a newer grant)
+        if full_sync:
+            # A whole library is a big history change, so an exhausted preset may find titles.
+            await clear_exhaustion(ctx.session, user_id=ctx.job.user_id)
         await refill_low_pools(
-            ctx.session, user_id=ctx.job.user_id, threshold=ctx.settings.low_pool_threshold
+            ctx.session, user_id=ctx.job.user_id, ratio=ctx.settings.low_pool_ratio
         )
     return result
 
@@ -430,18 +437,56 @@ async def regenerate_after_recipe_change(
     new recipe when it starts, and a running one sees the change before it saves and retries with
     the new recipe (`baseline.RecipeChangedError`). Also skipped when the TMDB key is missing or
     paused."""
+    return await regenerate_if_possible(
+        session, user_id=user_id, preset_id=preset_id, trigger="preset_edit"
+    )
+
+
+async def regenerate_if_possible(
+    session: AsyncSession, *, user_id: UUID, preset_id: UUID, trigger: str
+) -> Job | None:
+    """Queue an automatic regenerate. Skipped, not an error, when one is already active, the
+    preset has no recipe, or the TMDB key is missing or paused."""
     try:
         return await enqueue_regenerate_job(
-            session, user_id=user_id, preset_id=preset_id, trigger="preset_edit"
+            session, user_id=user_id, preset_id=preset_id, trigger=trigger
         )
     except (DuplicateJobError, MissingRequiredKeysError, KeyPausedError, RecipeNotReadyError):
         return None
 
 
-async def refill_low_pools(session: AsyncSession, *, user_id: UUID, threshold: int) -> list[Job]:
-    """Queue a `low_pool` regenerate for each of the user's presets in a catalog slot that has
-    fewer than `threshold` remaining titles. Call it after the user's watch history or vetoes
-    change (a sync, an import, an RSS poll or a veto); the jobs commit with the caller's session.
+async def clear_exhaustion(session: AsyncSession, *, user_id: UUID) -> None:
+    """Clear the exhausted wait of the user's presets after a big history change (a finished
+    `lb_import`, or a full Simkl sync), as a recipe change does. Their next scheduled refresh
+    goes back to one interval after their titles were saved."""
+    for preset in await catalogs_repo.list_presets(session, user_id=user_id):
+        if preset.exhausted_streak == 0 and preset.exhausted_until is None:
+            continue
+        await catalogs_repo.set_exhaustion(
+            session, user_id=user_id, preset_id=preset.id, streak=0, until=None
+        )
+        await catalogs_repo.set_next_refresh_at(
+            session,
+            user_id=user_id,
+            preset_id=preset.id,
+            next_refresh_at=schedules.next_refresh_at(
+                cast(schedules.RefreshSchedule, preset.refresh_schedule),
+                refreshed_at=preset.titles_refreshed_at,
+                exhausted_until=None,
+            ),
+        )
+
+
+def is_low_pool(*, remaining: int, saved: int, ratio: float) -> bool:
+    """Whether a preset runs low: fewer remaining titles than `ratio` of the titles its last run
+    saved. An empty preset is always low."""
+    return saved == 0 or remaining < ratio * saved
+
+
+async def refill_low_pools(session: AsyncSession, *, user_id: UUID, ratio: float) -> list[Job]:
+    """Queue a `low_pool` regenerate for each of the user's presets in a catalog slot that runs
+    low (`is_low_pool`). Call it after the user's watch history or vetoes change (a sync, an
+    import, an RSS poll or a veto); the jobs commit with the caller's session.
 
     Skipped, not an error, for an exhausted preset until its `exhausted_until`, a preset with no
     recipe, one with an active regenerate, and when the TMDB key is missing or paused.
@@ -449,13 +494,17 @@ async def refill_low_pools(session: AsyncSession, *, user_id: UUID, threshold: i
     slotted = await catalogs_repo.list_slotted_preset_ids(session, user_id=user_id)
     if not slotted:
         return []
+    preset_ids = sorted(slotted, key=str)
     remaining = await catalogs_repo.count_remaining_titles(
-        session, user_id=user_id, preset_ids=sorted(slotted, key=str)
+        session, user_id=user_id, preset_ids=preset_ids
     )
+    saved = await catalogs_repo.count_preset_titles(session, user_id=user_id, preset_ids=preset_ids)
     now = datetime.now(UTC)
     queued: list[Job] = []
     for preset in await catalogs_repo.list_presets(session, user_id=user_id):
-        if preset.id not in slotted or remaining.get(preset.id, 0) >= threshold:
+        if preset.id not in slotted or not is_low_pool(
+            remaining=remaining.get(preset.id, 0), saved=saved.get(preset.id, 0), ratio=ratio
+        ):
             continue
         if preset.exhausted_until is not None and preset.exhausted_until > now:
             continue
